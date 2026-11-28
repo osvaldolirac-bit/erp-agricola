@@ -115,10 +115,16 @@
       <input type="hidden" name="sec" value="deuda">
       <input type="hidden" name="action" value="pagar_documentos">
       <input type="hidden" name="proveedor" value="{{ proveedor_sel }}">
+      <div class="border border-success rounded px-3 py-2 mb-3 bg-white position-sticky" id="pago-seleccion" style="top: 0.5rem; z-index: 3;" role="status" aria-live="polite">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+          <span id="pago-seleccion-n">Ningún documento seleccionado</span>
+          <span>A transferir: <strong id="pago-seleccion-total">$0</strong></span>
+        </div>
+      </div>
       <div class="mb-3">
         {% for row in deuda_rows %}
         <div class="form-check">
-          <input class="form-check-input" type="checkbox" name="doc_ids" value="{{ row.id }}" id="pay-{{ row.id }}">
+          <input class="form-check-input" type="checkbox" name="doc_ids" value="{{ row.id }}" id="pay-{{ row.id }}" data-saldo="{{ '%0.2f'|format(row.saldo_raw) }}">
           <label class="form-check-label" for="pay-{{ row.id }}">
             {{ row.nro_documento }} — saldo {{ row.saldo }}
             {% if row.monto_pagado_raw > 0.01 %} · abonado {{ row.monto_pagado }}{% endif %}
@@ -329,6 +335,34 @@
     }
     $('#abono-doc').on('change', syncAbonoMax);
     syncAbonoMax();
+
+    function pesoSeleccion(n) {
+      var v = Math.round(Number(n) || 0);
+      var neg = v < 0;
+      var txt = String(Math.abs(v)).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+      return (neg ? '-$' : '$') + txt;
+    }
+    function sumarSeleccionPago() {
+      var total = 0;
+      var n = 0;
+      document.querySelectorAll('input[name="doc_ids"]').forEach(function (c) {
+        if (!c.checked) return;
+        n += 1;
+        total += parseFloat(c.getAttribute('data-saldo') || '0') || 0;
+      });
+      var elN = document.getElementById('pago-seleccion-n');
+      var elT = document.getElementById('pago-seleccion-total');
+      if (elN) {
+        elN.textContent = n === 0
+          ? 'Ningún documento seleccionado'
+          : (n === 1 ? '1 documento seleccionado' : n + ' documentos seleccionados');
+      }
+      if (elT) elT.textContent = pesoSeleccion(total);
+    }
+    document.querySelectorAll('input[name="doc_ids"]').forEach(function (c) {
+      c.addEventListener('change', sumarSeleccionPago);
+    });
+    sumarSeleccionPago();
 
     var metodosConBanco = { 'Transferencia': true, 'Cheque': true, 'Tarjeta bancaria': true };
     function syncBancoPorMetodo(metodoSelect) {
