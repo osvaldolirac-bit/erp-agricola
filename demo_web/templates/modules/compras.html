@@ -224,12 +224,21 @@
           <label class="form-label">N° Factura / Doc</label>
           <input type="text" name="nro_doc" id="nroDoc" class="form-control form-control-sm" required>
         </div>
-        <div class="col-md-3">
-          <label class="form-label">Proveedor</label>
-          <select name="proveedor" class="form-select form-select-sm" required>
-            <option value="">— Seleccione —</option>
-            {% for p in proveedores %}<option value="{{ p.nombre }}">{{ p.label }}</option>{% endfor %}
-          </select>
+        <div class="col-md-3" id="gastoProveedorBox">
+          <style>
+            #gastoProveedorLista { position: absolute; z-index: 30; left: 0; right: 0; top: 100%; max-height: 240px; overflow: auto; min-width: 18rem; }
+            #gastoProveedorLista .active { background: #0d6efd; color: #fff; }
+          </style>
+          <label class="form-label" for="gastoProveedorBuscar">Proveedor</label>
+          <input type="hidden" name="proveedor" id="gastoProveedor" value="">
+          <div class="position-relative">
+            <input type="search" id="gastoProveedorBuscar" class="form-control form-control-sm"
+                   placeholder="Buscar por nombre o código" autocomplete="off"
+                   aria-autocomplete="list" aria-controls="gastoProveedorLista">
+            <div id="gastoProveedorLista" class="list-group shadow-sm" hidden></div>
+          </div>
+          <div class="form-text" id="gastoProveedorElegido">Escriba para filtrar los {{ proveedores|length }} proveedores.</div>
+          <script type="application/json" id="gastoProveedoresData">{{ proveedores|tojson }}</script>
         </div>
         <div class="col-md-3">
           <label class="form-label">Emisión</label>
@@ -629,6 +638,105 @@ function toggleCajaProveedor() {
   if (!esEgreso) inp.value = '';
   if (doc) doc.placeholder = esEgreso ? 'N° boleta, factura…' : 'Transferencia, depósito…';
 }
+
+(function () {
+  const hidden = document.getElementById('gastoProveedor');
+  const input = document.getElementById('gastoProveedorBuscar');
+  const lista = document.getElementById('gastoProveedorLista');
+  const aviso = document.getElementById('gastoProveedorElegido');
+  const dataEl = document.getElementById('gastoProveedoresData');
+  if (!hidden || !input || !lista || !dataEl) return;
+  let items = [];
+  try { items = JSON.parse(dataEl.textContent || '[]'); } catch (e) { items = []; }
+  const avisoInicial = aviso ? aviso.textContent : '';
+  let activo = -1;
+
+  function fold(s) {
+    return (s || '').toString().normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  }
+  function cerrar() {
+    lista.hidden = true;
+    lista.innerHTML = '';
+    activo = -1;
+  }
+  function elegir(item) {
+    hidden.value = item.nombre;
+    input.value = item.label;
+    if (aviso) aviso.textContent = 'Seleccionado: ' + item.label;
+    cerrar();
+  }
+  function pintar(q) {
+    const nq = fold((q || '').trim());
+    const hits = items.filter(function (p) {
+      if (!nq) return true;
+      return fold(p.label).indexOf(nq) >= 0 || fold(p.nombre).indexOf(nq) >= 0;
+    });
+    lista.innerHTML = '';
+    if (!hits.length) {
+      const empty = document.createElement('div');
+      empty.className = 'list-group-item small text-muted';
+      empty.textContent = 'Ningún proveedor coincide';
+      lista.appendChild(empty);
+    } else {
+      hits.forEach(function (p) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'list-group-item list-group-item-action py-1 small';
+        btn.textContent = p.label;
+        btn.addEventListener('mousedown', function (ev) {
+          ev.preventDefault();
+          elegir(p);
+        });
+        lista.appendChild(btn);
+      });
+    }
+    lista.hidden = false;
+    activo = -1;
+  }
+  input.addEventListener('input', function () {
+    hidden.value = '';
+    if (aviso) aviso.textContent = avisoInicial;
+    pintar(input.value);
+  });
+  input.addEventListener('focus', function () { pintar(input.value); });
+  input.addEventListener('blur', function () { setTimeout(cerrar, 180); });
+  input.addEventListener('keydown', function (ev) {
+    const buttons = lista.querySelectorAll('button');
+    if (ev.key === 'Escape') { cerrar(); return; }
+    if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+      ev.preventDefault();
+      if (lista.hidden) pintar(input.value);
+      const n = lista.querySelectorAll('button').length;
+      if (!n) return;
+      activo = ev.key === 'ArrowDown' ? Math.min(activo + 1, n - 1) : Math.max(activo - 1, 0);
+      lista.querySelectorAll('button').forEach(function (b, i) {
+        b.classList.toggle('active', i === activo);
+      });
+      return;
+    }
+    if (ev.key === 'Enter') {
+      const visibles = lista.querySelectorAll('button');
+      const elegido = activo >= 0 ? visibles[activo] : (visibles.length === 1 ? visibles[0] : null);
+      if (elegido) {
+        ev.preventDefault();
+        elegido.dispatchEvent(new MouseEvent('mousedown'));
+      } else if (!hidden.value) {
+        ev.preventDefault();
+      }
+    }
+  });
+  const form = input.closest('form');
+  if (form) {
+    form.addEventListener('submit', function (ev) {
+      if (!hidden.value) {
+        ev.preventDefault();
+        if (aviso) aviso.textContent = 'Elija un proveedor de la lista.';
+        input.focus();
+        pintar(input.value);
+      }
+    });
+  }
+})();
 
 const cajaTipo = document.getElementById('cajaTipoMov');
 if (cajaTipo) {
