@@ -484,6 +484,40 @@ def get_user_by_email(usuario: str, db_path: str | Path | None = None):
     return dict(row) if row else None
 
 
+def saldos_cuenta(monto, abonado):
+    """Monto, abonado, saldo y estado de una CxC al cambiar el total.
+
+    Devuelve None si el nuevo total no alcanza a cubrir lo ya abonado.
+    """
+    monto_f = round(float(monto or 0), 2)
+    abonado_f = round(float(abonado or 0), 2)
+    if monto_f + 0.001 < abonado_f:
+        return None
+    saldo = round(monto_f - abonado_f, 2)
+    if saldo <= 0.001:
+        return monto_f, abonado_f, 0.0, "pagado"
+    if abonado_f > 0:
+        return monto_f, abonado_f, saldo, "parcial"
+    return monto_f, abonado_f, saldo, "pendiente"
+
+
+def aplicar_total_cxc(c: sqlite3.Connection, cxc_id: int, monto) -> bool:
+    """Actualiza el monto de una cuenta existente. No toca lo ya abonado."""
+    abonado = c.execute(
+        "SELECT COALESCE(SUM(monto),0) AS s FROM abonos WHERE cuenta_id=?",
+        (int(cxc_id),),
+    ).fetchone()["s"]
+    partes = saldos_cuenta(monto, abonado)
+    if partes is None:
+        return False
+    monto_f, abonado_f, saldo, estado = partes
+    c.execute(
+        "UPDATE cuentas SET monto=?, abonado=?, saldo=?, estado=? WHERE id=?",
+        (monto_f, abonado_f, saldo, estado, int(cxc_id)),
+    )
+    return True
+
+
 def ensure_cxc_from_cotizacion(c: sqlite3.Connection, cot_id: int) -> str | None:
     """
     Si la cotización está aprobada y aún no tiene CxC, crea el documento.
@@ -501,6 +535,7 @@ def ensure_cxc_from_cotizacion(c: sqlite3.Connection, cot_id: int) -> str | None
     if (cot["estado"] or "") != "aprobada":
         return None
     if cot["cxc_id"]:
+        aplicar_total_cxc(c, int(cot["cxc_id"]), cot["total"])
         return None
     if not cot["cliente_id"]:
         return None
@@ -820,8 +855,41 @@ def sync_cuenta_cotizacion_links(c: sqlite3.Connection) -> int:
     return linked
 
 
+def etiqueta_version_corta(version, estado=None) -> str:
+    """La misma V que muestra la cotización: V3, V1 o V borrador."""
+    if str(estado or "").strip().lower() == "borrador":
+        return "V borrador"
+    texto = str(version if version is not None else "").strip()
+    if texto[:1].lower() == "v":
+        texto = texto[1:].strip()
+    if texto.lower() == "borrador":
+        return "V borrador"
+    if texto.isdigit():
+        return f"V{int(texto)}"
+    if not texto:
+        return "V1"
+    return f"V{texto}"
+
+
+def nombre_visible_cotizacion(folio, version=None, estado=None, proyecto=None, asunto=None) -> str:
+    """Nombre que deben compartir la cotización y su cuenta por cobrar."""
+    folio_txt = str(folio or "").strip()
+    base = f"{etiqueta_version_corta(version, estado)} {folio_txt}".strip()
+    extras = []
+    vistos = {base.lower()}
+    for valor in (proyecto, asunto):
+        txt = str(valor or "").strip()
+        if not txt or txt.lower() in ("none", "null") or txt.lower() in vistos:
+            continue
+        extras.append(txt)
+        vistos.add(txt.lower())
+    if extras:
+        return f"{base} · {' · '.join(extras)}"
+    return base
+
+
 def cuenta_doc_factura_display(cuenta) -> tuple[str, str]:
-    """Devuelve (documento visible, Nº factura). Documento = COT si está enlazada."""
+    """Devuelve (documento visible, Nº factura). Documento = V + folio si está enlazada."""
     keys = set(cuenta.keys()) if hasattr(cuenta, "keys") else set(cuenta)
     folio = str(cuenta["cot_folio"]).strip() if "cot_folio" in keys and cuenta["cot_folio"] else ""
     doc = str(cuenta["documento"] or "").strip() if "documento" in keys else ""
@@ -831,7 +899,11 @@ def cuenta_doc_factura_display(cuenta) -> tuple[str, str]:
         num = str(cuenta["num_factura"]).strip()
     if not num:
         num = extract_num_factura(doc, concepto) or ""
-    return (folio or doc or "-"), (num or "-")
+    visible = folio or doc or "-"
+    if folio and "cot_version" in keys:
+        estado = cuenta["cot_estado"] if "cot_estado" in keys else None
+        visible = f"{etiqueta_version_corta(cuenta['cot_version'], estado)} {folio}".strip()
+    return visible, (num or "-")
 
 
 def fmt_clp_plain(v) -> str:

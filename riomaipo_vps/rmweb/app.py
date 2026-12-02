@@ -1427,7 +1427,7 @@ def cuentas_list():
     core.scrub_import_labels(db)
     core.sync_cuenta_cotizacion_links(db)
     sql = """
-        SELECT cu.*, cl.razon_social AS cliente, cot.folio AS cot_folio
+        SELECT cu.*, cl.razon_social AS cliente, cot.folio AS cot_folio, cot.version AS cot_version, cot.estado AS cot_estado
         FROM cuentas cu
         LEFT JOIN clientes cl ON cl.id=cu.cliente_id
         LEFT JOIN cotizaciones cot ON cot.id=cu.cotizacion_id
@@ -1538,7 +1538,7 @@ def _load_vista360(db, cid: int | None):
     if cid:
         rows = db.execute(
             """
-            SELECT cu.*, cot.folio AS cot_folio
+            SELECT cu.*, cot.folio AS cot_folio, cot.version AS cot_version, cot.estado AS cot_estado
             FROM cuentas cu
             LEFT JOIN cotizaciones cot ON cot.id = cu.cotizacion_id
             WHERE cu.cliente_id=?
@@ -1558,7 +1558,7 @@ def _load_vista360(db, cid: int | None):
             """
             SELECT a.id, a.fecha, a.monto, a.medio, a.nota,
                    cu.documento, cu.num_factura, cu.cotizacion_id,
-                   cot.folio AS cot_folio
+                   cot.folio AS cot_folio, cot.version AS cot_version, cot.estado AS cot_estado
             FROM abonos a
             JOIN cuentas cu ON cu.id=a.cuenta_id
             LEFT JOIN cotizaciones cot ON cot.id = cu.cotizacion_id
@@ -1575,7 +1575,7 @@ def _load_vista360(db, cid: int | None):
             abonos.append(d)
         cots = db.execute(
             """
-            SELECT id, folio, fecha, estado, total,
+            SELECT id, folio, version, estado, fecha, total, proyecto, asunto,
                    COALESCE(titulo, asunto, proyecto,'') AS titulo
             FROM cotizaciones
             WHERE cliente_id=?
@@ -1583,6 +1583,15 @@ def _load_vista360(db, cid: int | None):
             """,
             (cid,),
         ).fetchall()
+        cots = [
+            {
+                **dict(r),
+                "nombre": core.nombre_visible_cotizacion(
+                    r["folio"], r["version"], r["estado"], r["proyecto"], r["asunto"]
+                ),
+            }
+            for r in cots
+        ]
     return cli, cuentas, abonos, cots, deuda
 
 
@@ -1730,9 +1739,14 @@ def cuentas_detalle(cuenta_id: int):
         """
         SELECT cu.*, cl.razon_social, cl.rut AS cliente_rut,
                cl.email AS cliente_email, cl.telefono AS cliente_telefono,
-               cl.contacto AS cliente_contacto
+               cl.contacto AS cliente_contacto,
+               cot.id AS cot_id, cot.folio AS cot_folio, cot.version AS cot_version,
+               cot.estado AS cot_estado, cot.proyecto AS cot_proyecto,
+               cot.asunto AS cot_asunto
         FROM cuentas cu
-        LEFT JOIN clientes cl ON cl.id=cu.cliente_id WHERE cu.id=?
+        LEFT JOIN clientes cl ON cl.id=cu.cliente_id
+        LEFT JOIN cotizaciones cot ON cot.id=cu.cotizacion_id
+        WHERE cu.id=?
         """,
         (cuenta_id,),
     ).fetchone()
@@ -1790,12 +1804,26 @@ def cuentas_detalle(cuenta_id: int):
         )
 
     ml_demo_ro = (session.get("tenant_slug") or "").strip().lower() == "comercial-demo"
+    cot_id = cuenta["cot_id"] if cuenta["cot_folio"] else None
+    cot_nombre = (
+        core.nombre_visible_cotizacion(
+            cuenta["cot_folio"],
+            cuenta["cot_version"],
+            cuenta["cot_estado"],
+            cuenta["cot_proyecto"],
+            cuenta["cot_asunto"],
+        )
+        if cot_id
+        else None
+    )
     db.close()
     return render_template(
         "cuentas/detalle.html",
         active="cuentas",
         cuenta=cuenta,
         abonos=abonos,
+        cot_id=cot_id,
+        cot_nombre=cot_nombre,
         mp_ready=mp_ready and not ml_demo_ro,
         mp_link=None if ml_demo_ro else mp_link,
         mp_link_stale=False if ml_demo_ro else mp_link_stale,
@@ -1886,7 +1914,7 @@ def cuentas_abono(cuenta_id: int):
     core.sync_cuenta_cotizacion_links(db)
     cuenta = db.execute(
         """
-        SELECT cu.*, cl.razon_social, cot.folio AS cot_folio
+        SELECT cu.*, cl.razon_social, cot.folio AS cot_folio, cot.version AS cot_version, cot.estado AS cot_estado
         FROM cuentas cu
         LEFT JOIN clientes cl ON cl.id=cu.cliente_id
         LEFT JOIN cotizaciones cot ON cot.id=cu.cotizacion_id
