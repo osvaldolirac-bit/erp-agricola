@@ -537,6 +537,27 @@ def ensure_cxc_from_cotizacion(c: sqlite3.Connection, cot_id: int) -> str | None
     return doc
 
 
+def pct_formulario(raw, default: float) -> float:
+    """Porcentaje de gastos generales o utilidad leído del formulario.
+
+    El recuadro vacío significa 0: el usuario lo borró para cotizar sin ese cargo.
+    Si el campo no viene en el formulario, se conserva el parámetro de la empresa.
+    El texto «0» es válido y no vuelve al porcentaje por defecto.
+    """
+    if raw is None:
+        return float(default)
+    text = str(raw).strip().replace(",", ".")
+    if text == "":
+        return 0.0
+    try:
+        value = float(text)
+    except (TypeError, ValueError):
+        return 0.0
+    if value < 0:
+        return 0.0
+    return value
+
+
 def calc_cotizacion_totales(subtotal: float, gg_pct: float, utilidad_pct: float, iva_pct: float) -> dict:
     sub = float(subtotal or 0)
     gg = int(round(sub * float(gg_pct or 0) / 100.0))

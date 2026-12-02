@@ -897,14 +897,8 @@ def _fecha_cotizacion_form(raw: str | None) -> str:
 
 
 def _form_pct(name: str, default: float) -> float:
-    """Lee % del formulario; «0» es válido (no cae al default por falsy)."""
-    raw = request.form.get(name)
-    if raw is None or str(raw).strip() == "":
-        return float(default)
-    try:
-        return float(str(raw).strip().replace(",", "."))
-    except (TypeError, ValueError):
-        return float(default)
+    """GG y utilidad. En blanco significa 0: el usuario lo borró. «0» es válido."""
+    return core.pct_formulario(request.form.get(name), default)
 
 
 @app.route("/cotizaciones/")
