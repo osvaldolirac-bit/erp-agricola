@@ -24,7 +24,10 @@
       </div>
       <div class="col-md-2">
         <label class="form-label fw-bold">Versión</label>
-        <input class="form-control" name="version" value="{{ edit.version if edit and edit.version else '1' }}">
+        {% set est = (edit.estado if edit and edit.estado else 'borrador') %}
+        <input class="form-control" name="version" readonly
+               value="{% if not edit or est == 'borrador' %}borrador{% else %}{{ edit.version or '1' }}{% endif %}">
+        <div class="form-text">Muestra la V vigente. Al guardar una cotización que ya no está en borrador, pasa sola a la siguiente.</div>
       </div>
       <div class="col-md-4">
         <label class="form-label fw-bold">Cliente</label>

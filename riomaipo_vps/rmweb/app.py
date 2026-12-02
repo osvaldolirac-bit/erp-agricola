@@ -1001,11 +1001,17 @@ def cotizaciones_form(cot_id: int | None = None):
             flash("Seleccione un cliente válido", "danger")
             db.close()
             return redirect(url_for("cotizaciones_form", cot_id=cot_id) if edit else url_for("cotizaciones_form"))
-        version = (request.form.get("version") or "1").strip().lstrip("Vv") or "1"
         titulo = (request.form.get("titulo") or "").strip() or None
         proyecto = (request.form.get("proyecto") or "").strip() or None
         asunto = (request.form.get("asunto") or "").strip() or None
         estado = request.form.get("estado") or "borrador"
+        version = core.version_al_guardar(
+            edit["version"] if edit else "borrador",
+            request.form.get("version"),
+            editando=bool(edit),
+            estado=estado,
+            estado_anterior=(edit["estado"] if edit else "borrador"),
+        )
         try:
             fecha = _fecha_cotizacion_form(request.form.get("fecha"))
         except ValueError:
