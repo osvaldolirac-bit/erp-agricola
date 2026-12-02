@@ -1220,7 +1220,7 @@ def cotizacion_pdf_bytes(cot, items, empresa_row, iva_pct: float = 0.19) -> byte
     return raw.encode("latin-1") if isinstance(raw, str) else bytes(raw)
 
 
-def _pdf_header_portrait(pdf, empresa_row, subtitle: str) -> None:
+def _pdf_header_portrait(pdf, empresa_row, subtitle: str, *, mostrar_direccion: bool = True) -> None:
     """Encabezado portrait alineado a la UI Comercial."""
     C_BRAND = (22, 58, 95)
     C_CYAN = (15, 143, 168)
@@ -1261,7 +1261,7 @@ def _pdf_header_portrait(pdf, empresa_row, subtitle: str) -> None:
             telefono = str(empresa_row["telefono"])
         if "email" in keys and empresa_row["email"]:
             email = str(empresa_row["email"])
-        if "direccion" in keys and empresa_row["direccion"]:
+        if mostrar_direccion and "direccion" in keys and empresa_row["direccion"]:
             direccion = str(empresa_row["direccion"])
 
     pdf.set_xy(left + 32, 4.5)
@@ -1383,7 +1383,7 @@ def estado_cuenta_pdf_bytes(cliente, cuentas, abonos, cots, deuda, empresa_row) 
     pdf.set_auto_page_break(auto=True, margin=15)
     pdf.add_page()
     nombre = cliente["razon_social"] if cliente else "Cliente"
-    _pdf_header_portrait(pdf, empresa_row, "Estado de cuenta")
+    _pdf_header_portrait(pdf, empresa_row, "Estado de cuenta", mostrar_direccion=False)
 
     pdf.set_font("Helvetica", "B", 11)
     pdf.cell(0, 6, _pdf_txt(nombre), ln=1)
