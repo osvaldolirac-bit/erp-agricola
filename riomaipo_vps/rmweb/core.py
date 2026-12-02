@@ -537,6 +537,40 @@ def ensure_cxc_from_cotizacion(c: sqlite3.Connection, cot_id: int) -> str | None
     return doc
 
 
+def _version_texto(raw) -> str:
+    text = str(raw if raw is not None else "").strip()
+    if text[:1].lower() == "v":
+        text = text[1:].strip()
+    return text
+
+
+def version_al_guardar(
+    anterior,
+    escrita,
+    *,
+    editando: bool,
+    estado: str = "enviada",
+    estado_anterior: str | None = None,
+) -> str:
+    """El número nace al enviar. Cada guardado posterior sube la V, sin usar el número escrito."""
+    del escrita
+    estado = (estado or "borrador").strip().lower()
+    previa = _version_texto(anterior).lower()
+    if not editando:
+        if estado == "borrador":
+            return "borrador"
+        return "1"
+    if estado == "borrador":
+        if previa.isdigit():
+            return str(int(previa))
+        return "borrador"
+    if (estado_anterior or "").strip().lower() == "borrador" or previa in ("", "borrador"):
+        return "1"
+    if previa.isdigit():
+        return str(int(previa) + 1)
+    return "2"
+
+
 def calc_cotizacion_totales(subtotal: float, gg_pct: float, utilidad_pct: float, iva_pct: float) -> dict:
     sub = float(subtotal or 0)
     gg = int(round(sub * float(gg_pct or 0) / 100.0))
