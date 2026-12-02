@@ -537,6 +537,39 @@ def ensure_cxc_from_cotizacion(c: sqlite3.Connection, cot_id: int) -> str | None
     return doc
 
 
+def cotizacion_sin_iva(iva_pct, iva) -> bool:
+    """La cotización no cobra IVA. En ese caso el gasto es el total de la factura."""
+    if iva_pct is not None and str(iva_pct).strip() != "":
+        try:
+            return float(iva_pct) == 0.0
+        except (TypeError, ValueError):
+            return False
+    try:
+        return float(iva or 0) == 0.0
+    except (TypeError, ValueError):
+        return False
+
+
+def monto_imputable_factura(neto, total, sin_iva: bool) -> float:
+    """Monto que entra a la cuenta de obra.
+
+    Si la cotización tiene IVA, se imputa el neto de la compra.
+    Si la cotización es sin IVA, se imputa el total de la factura.
+    """
+    try:
+        neto_f = float(neto or 0)
+    except (TypeError, ValueError):
+        neto_f = 0.0
+    try:
+        total_f = float(total or 0)
+    except (TypeError, ValueError):
+        total_f = 0.0
+    base = total_f if sin_iva else neto_f
+    if base <= 0:
+        base = total_f if total_f > 0 else neto_f
+    return round(max(0.0, base), 2)
+
+
 def calc_cotizacion_totales(subtotal: float, gg_pct: float, utilidad_pct: float, iva_pct: float) -> dict:
     sub = float(subtotal or 0)
     gg = int(round(sub * float(gg_pct or 0) / 100.0))
