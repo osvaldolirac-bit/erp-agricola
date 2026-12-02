@@ -6,7 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "riomaipo_vps"))
 
-from rmweb.core import saldos_cuenta
+from rmweb.core import cuenta_doc_factura_display, nombre_visible_cotizacion, saldos_cuenta
 
 
 class SaldosCuentaTest(unittest.TestCase):
@@ -21,6 +21,24 @@ class SaldosCuentaTest(unittest.TestCase):
 
     def test_no_baja_el_total_bajo_lo_ya_abonado(self):
         self.assertIsNone(saldos_cuenta(50000, 80000))
+
+    def test_la_cuenta_muestra_la_misma_v_que_la_cotizacion(self):
+        doc, factura = cuenta_doc_factura_display(
+            {
+                "cot_folio": "COT-32_2026",
+                "cot_version": "3",
+                "cot_estado": "aprobada",
+                "documento": "EP-0024",
+                "num_factura": "261",
+                "concepto": "",
+            }
+        )
+        self.assertEqual(doc, "V3 COT-32_2026")
+        self.assertEqual(factura, "261")
+        self.assertEqual(
+            nombre_visible_cotizacion("COT-32_2026", "3", "aprobada", "ARRIENDO", "ANDAMIOS"),
+            "V3 COT-32_2026 · ARRIENDO · ANDAMIOS",
+        )
 
 
 if __name__ == "__main__":
