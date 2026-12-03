@@ -197,6 +197,45 @@ def _ensure_columns(c: sqlite3.Connection, table: str, columns: list[tuple[str, 
             c.execute(f"ALTER TABLE {table} ADD COLUMN {name} {decl}")
 
 
+BANCOS_PAGO = (
+    "Banco Estado",
+    "Banco de Chile",
+    "Banco Santander",
+    "BCI",
+    "Scotiabank",
+    "Itaú",
+    "Banco BICE",
+    "Banco Security",
+    "Banco Falabella",
+    "Banco Ripley",
+    "Banco Internacional",
+    "Otro",
+)
+_MEDIOS_CON_BANCO = frozenset({"transferencia", "tarjeta", "tarjeta bancaria", "cheque"})
+
+
+def medio_pide_banco(medio: str) -> bool:
+    return (medio or "").strip().lower() in _MEDIOS_CON_BANCO
+
+
+def banco_de_formulario(medio: str, banco: str) -> tuple[str, str | None]:
+    """El banco se pide en transferencia, cheque o tarjeta."""
+    if not medio_pide_banco(medio):
+        return "", None
+    limpio = (banco or "").strip()
+    if limpio not in BANCOS_PAGO:
+        return "", "Seleccione el banco para transferencia, cheque o tarjeta."
+    return limpio, None
+
+
+def texto_medio_banco(medio, banco) -> str:
+    medio_s = str(medio or "").strip()
+    banco_s = str(banco or "").strip()
+    if banco_s:
+        return f"{medio_s} · {banco_s}" if medio_s else banco_s
+    return medio_s
+
+
 def init_db(db_path: str | Path | None = None, empresa_default: dict | None = None) -> None:
     c = conn(db_path)
     c.executescript(
@@ -1345,7 +1384,7 @@ def cuenta_pdf_bytes(cuenta, abonos, empresa_row) -> bytes:
     pdf.set_text_color(22, 58, 95)
     pdf.cell(0, 7, _pdf_txt("Abonos registrados"), ln=1)
     headers = ["Fecha", "Monto", "Medio", "Nota"]
-    widths = [28, 35, 35, 92]
+    widths = [28, 35, 70, 57]
     pdf.set_fill_color(22, 58, 95)
     pdf.set_text_color(255, 255, 255)
     pdf.set_font("Helvetica", "B", 8)
@@ -1360,7 +1399,17 @@ def cuenta_pdf_bytes(cuenta, abonos, empresa_row) -> bytes:
         for a in abonos:
             pdf.cell(widths[0], 6, _pdf_txt(fmt_dmy(a["fecha"])), border=1)
             pdf.cell(widths[1], 6, _pdf_txt(f"$ {fmt_clp_plain(a['monto'])}"), border=1, align="R")
-            pdf.cell(widths[2], 6, _pdf_txt(a["medio"] if "medio" in a.keys() else ""), border=1)
+            pdf.cell(
+                widths[2],
+                6,
+                _pdf_txt(
+                    texto_medio_banco(
+                        a["medio"] if "medio" in a.keys() else "",
+                        a["banco"] if "banco" in a.keys() else "",
+                    )
+                ),
+                border=1,
+            )
             nota = a["nota"] if "nota" in a.keys() else ""
             pdf.cell(widths[3], 6, _pdf_txt(nota)[:48], border=1, ln=1)
 
