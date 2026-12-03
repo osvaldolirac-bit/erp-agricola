@@ -42,7 +42,7 @@
   var medio = document.getElementById('medio');
   var wrap = document.getElementById('wrap-banco');
   var banco = document.getElementById('banco');
-  var conBanco = { 'transferencia': true, 'tarjeta': true, 'tarjeta bancaria': true };
+  var conBanco = { 'transferencia': true, 'cheque': true, 'tarjeta': true, 'tarjeta bancaria': true };
   function sync() {
     var aplica = !!conBanco[(medio.value || '').toLowerCase()];
     wrap.style.display = aplica ? '' : 'none';

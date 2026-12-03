@@ -211,7 +211,7 @@ BANCOS_PAGO = (
     "Banco Internacional",
     "Otro",
 )
-_MEDIOS_CON_BANCO = frozenset({"transferencia", "tarjeta", "tarjeta bancaria"})
+_MEDIOS_CON_BANCO = frozenset({"transferencia", "tarjeta", "tarjeta bancaria", "cheque"})
 
 
 def medio_pide_banco(medio: str) -> bool:
@@ -219,12 +219,12 @@ def medio_pide_banco(medio: str) -> bool:
 
 
 def banco_de_formulario(medio: str, banco: str) -> tuple[str, str | None]:
-    """El banco se pide solo en transferencia o tarjeta."""
+    """El banco se pide en transferencia, cheque o tarjeta."""
     if not medio_pide_banco(medio):
         return "", None
     limpio = (banco or "").strip()
     if limpio not in BANCOS_PAGO:
-        return "", "Seleccione el banco para transferencia o tarjeta."
+        return "", "Seleccione el banco para transferencia, cheque o tarjeta."
     return limpio, None
 
 
