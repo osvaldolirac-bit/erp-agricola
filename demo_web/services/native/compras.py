@@ -5,7 +5,7 @@ from flask import flash, render_template, request, session, url_for
 
 from demo_web.services.demo_loader import bind_user_session, get_demo_module
 from demo_web.services.module_runner import redirect_module, store_pdf
-from demo_web.services.native._helpers import hoy_demo, parse_date
+from demo_web.services.native._helpers import hoy_demo, parse_date, reparto_por_superficie
 
 SECCIONES = [
     ("historial", "HISTORIAL"),
@@ -567,11 +567,19 @@ def _post_save_gastos(demo, conn) -> dict:
            tipo, concepto, razon_social, tipo_gasto) VALUES (?,?,?,?,?,?,?,?,?)""",
         (ng, prov, fe, fv, mt, "Gasto Operacional", concepto, razon, tipo_gasto),
     )
-    for c in selcc:
+    partes = [(c, imp / len(selcc)) for c in selcc]
+    try:
+        from demo_web.services.tenant_scope import is_espino_tenant
+
+        if is_espino_tenant():
+            partes = reparto_por_superficie(conn, selcc, imp)
+    except Exception:
+        pass
+    for c, parte in partes:
         conn.execute(
             """INSERT INTO facturas (nro_documento, proveedor, fecha_compra, fecha_vencimiento, monto_total,
                tipo, centro_costo, monto_imputado, concepto, razon_social, tipo_gasto) VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
-            (ng + "_P", prov, fe, fv, 0, "Gasto Operacional", c.upper(), imp / len(selcc), concepto, razon, tipo_gasto),
+            (ng + "_P", prov, fe, fv, 0, "Gasto Operacional", c.upper(), parte, concepto, razon, tipo_gasto),
         )
     conn.commit()
     demo.registrar_accion("GASTO", ng)
