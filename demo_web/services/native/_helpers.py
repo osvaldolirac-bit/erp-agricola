@@ -56,6 +56,42 @@ def temporada_sel(demo, param: str = "temp", temporadas=None) -> tuple[str, date
     return temps[0]
 
 
+def reparto_por_superficie(conn, centros: list[str], total: float) -> list[tuple[str, float]]:
+    """Reparte un monto según las hectáreas de prorrateo_cc.
+
+    Si los centros elegidos no tienen superficie, reparte en partes iguales.
+    El último centro absorbe el redondeo para que la suma sea el total.
+    """
+    nombres = [str(c).strip() for c in centros if str(c).strip()]
+    if not nombres:
+        return []
+    total_f = round(float(total or 0), 2)
+    ha_map: dict[str, float] = {}
+    try:
+        rows = conn.execute(
+            "SELECT centro_costo, COALESCE(superficie_ha, 0) FROM prorrateo_cc"
+        ).fetchall()
+        for row in rows:
+            ha_map[str(row[0]).strip().upper()] = float(row[1] or 0)
+    except Exception:
+        ha_map = {}
+    pesos = [ha_map.get(c.upper(), 0.0) for c in nombres]
+    suma = sum(pesos)
+    if suma <= 0:
+        pesos = [1.0] * len(nombres)
+        suma = float(len(nombres))
+    partes: list[tuple[str, float]] = []
+    acumulado = 0.0
+    for i, nombre in enumerate(nombres):
+        if i == len(nombres) - 1:
+            parte = round(total_f - acumulado, 2)
+        else:
+            parte = round(total_f * pesos[i] / suma, 2)
+            acumulado = round(acumulado + parte, 2)
+        partes.append((nombre, parte))
+    return partes
+
+
 def prorrateo_rrhh(demo, conn) -> dict:
     """Pesos 0–1 para imputación. Prefiere tabla prorrateo_cc si existe."""
     if hasattr(demo, "cargar_prorrateo_cc"):
