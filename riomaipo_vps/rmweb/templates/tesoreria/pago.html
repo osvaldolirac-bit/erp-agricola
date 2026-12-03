@@ -14,7 +14,7 @@
     <div class="col-md-6"><label class="form-label fw-bold">Monto</label><input type="number" class="form-control" name="monto" min="0" step="any" value="{{ row.saldo }}" required></div>
     <div class="col-md-6">
       <label class="form-label fw-bold">Medio</label>
-      <select class="form-select" name="medio">
+      <select class="form-select" name="medio" id="medio">
         <option value="transferencia">Transferencia</option>
         <option value="cheque">Cheque</option>
         <option value="tarjeta bancaria">Tarjeta bancaria</option>
@@ -22,8 +22,36 @@
         <option value="otro">Otro</option>
       </select>
     </div>
+    <div class="col-12" id="wrap-banco">
+      <label class="form-label fw-bold">Banco</label>
+      <select class="form-select" name="banco" id="banco">
+        <option value="">Seleccione el banco</option>
+        {% for b in bancos %}
+        <option value="{{ b }}">{{ b }}</option>
+        {% endfor %}
+      </select>
+    </div>
     <div class="col-md-6"><label class="form-label fw-bold">Nota</label><input class="form-control" name="nota"></div>
     <div class="col-12"><button class="btn btn-primary fw-bold" type="submit">Guardar pago</button></div>
   </form>
 </div>
+{% endblock %}
+{% block scripts %}
+<script>
+(function () {
+  var medio = document.getElementById('medio');
+  var wrap = document.getElementById('wrap-banco');
+  var banco = document.getElementById('banco');
+  var conBanco = { 'transferencia': true, 'tarjeta': true, 'tarjeta bancaria': true };
+  function sync() {
+    var aplica = !!conBanco[(medio.value || '').toLowerCase()];
+    wrap.style.display = aplica ? '' : 'none';
+    banco.required = aplica;
+    banco.disabled = !aplica;
+    if (!aplica) banco.value = '';
+  }
+  medio.addEventListener('change', sync);
+  sync();
+})();
+</script>
 {% endblock %}

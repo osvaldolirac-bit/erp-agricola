@@ -1884,6 +1884,7 @@ def cuentas_abono(cuenta_id: int):
     db = core.conn()
     core.scrub_import_labels(db)
     core.sync_cuenta_cotizacion_links(db)
+    core._ensure_columns(db, "abonos", [("banco", "TEXT")])
     cuenta = db.execute(
         """
         SELECT cu.*, cl.razon_social, cot.folio AS cot_folio
@@ -1917,14 +1918,18 @@ def cuentas_abono(cuenta_id: int):
     if request.method == "POST":
         monto = float(request.form.get("monto") or 0)
         medio = (request.form.get("medio") or "Transferencia").strip() or "Transferencia"
+        banco, err_banco = core.banco_de_formulario(medio, request.form.get("banco") or "")
         nota = (request.form.get("nota") or "").strip() or None
         fecha = (request.form.get("fecha") or "").strip() or core.hoy_chile().isoformat()
         if monto <= 0 or monto > saldo + 0.001:
             flash("Monto inválido: debe ser mayor a 0 y no superar el saldo", "danger")
+        elif err_banco:
+            flash(err_banco, "danger")
         else:
+            core._ensure_columns(db, "abonos", [("banco", "TEXT")])
             db.execute(
-                "INSERT INTO abonos (cuenta_id, fecha, monto, medio, nota) VALUES (?,?,?,?,?)",
-                (cuenta_id, fecha, monto, medio, nota),
+                "INSERT INTO abonos (cuenta_id, fecha, monto, medio, banco, nota) VALUES (?,?,?,?,?,?)",
+                (cuenta_id, fecha, monto, medio, banco, nota),
             )
             core.recalc_cuenta(db, cuenta_id)
             db.commit()
@@ -1954,7 +1959,7 @@ def cuentas_abono(cuenta_id: int):
                         factura=fac_disp or str(cuenta["num_factura"] or ""),
                         monto_abono=monto,
                         monto_fmt=core.clp(monto),
-                        medio=medio,
+                        medio=core.texto_medio_banco(medio, banco),
                         fecha=fecha,
                         saldo_nuevo=saldo_nuevo,
                         saldo_fmt=core.clp(saldo_nuevo),
@@ -1967,7 +1972,7 @@ def cuentas_abono(cuenta_id: int):
             return redirect(url_for("cuentas_detalle", cuenta_id=cuenta_id))
 
     abonos = db.execute(
-        "SELECT fecha, monto, medio, nota FROM abonos WHERE cuenta_id=? ORDER BY id DESC",
+        "SELECT fecha, monto, medio, banco, nota FROM abonos WHERE cuenta_id=? ORDER BY id DESC",
         (cuenta_id,),
     ).fetchall()
     doc_disp, fac_disp = core.cuenta_doc_factura_display(dict(cuenta))
@@ -1982,6 +1987,7 @@ def cuentas_abono(cuenta_id: int):
         doc_display=doc_disp,
         factura_display=fac_disp,
         medios=medios,
+        bancos=core.BANCOS_PAGO,
         today=core.hoy_chile().isoformat(),
         saldo_int=saldo_int,
         mitad=int(round(saldo / 2)),
