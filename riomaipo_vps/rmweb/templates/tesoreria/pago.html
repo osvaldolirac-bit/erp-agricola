@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}Pago {{ row.documento }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Registrar pago</h1>
+    <p>{{ row.proveedor or '—' }} · {{ row.documento }} · saldo {{ clp(row.saldo) }}</p>
+  </div>
+  <a class="btn btn-outline-secondary" href="{{ url_for('tesoreria_list') }}">Volver</a>
+</div>
+<div class="panel">
+  <form method="post" class="row g-3" style="max-width:32rem">
+    <div class="col-md-6"><label class="form-label fw-bold">Fecha</label><input type="date" class="form-control" name="fecha" value="{{ hoy }}"></div>
+    <div class="col-md-6"><label class="form-label fw-bold">Monto</label><input type="number" class="form-control" name="monto" min="0" step="any" value="{{ row.saldo }}" required></div>
+    <div class="col-md-6">
+      <label class="form-label fw-bold">Medio</label>
+      <select class="form-select" name="medio">
+        <option value="transferencia">Transferencia</option>
+        <option value="cheque">Cheque</option>
+        <option value="tarjeta bancaria">Tarjeta bancaria</option>
+        <option value="efectivo">Efectivo</option>
+        <option value="otro">Otro</option>
+      </select>
+    </div>
+    <div class="col-md-6"><label class="form-label fw-bold">Nota</label><input class="form-control" name="nota"></div>
+    <div class="col-12"><button class="btn btn-primary fw-bold" type="submit">Guardar pago</button></div>
+  </form>
+</div>
+{% endblock %}
