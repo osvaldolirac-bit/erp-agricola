@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}ML · Ingresos{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Ingresos</h1>
+    <p>Dinero que entró a la cuenta de Mercado Pago. {{ kpis.ingresos }} movimiento(s) · aprobados {{ clp(kpis.ingresos_monto) }}.</p>
+  </div>
+  {% if not ml_demo_readonly %}
+  <form method="post" action="{{ url_for('ml_sync_pagos') }}">
+    <button class="btn btn-primary btn-sm" type="submit"><i class="bi bi-arrow-repeat"></i> Sincronizar</button>
+  </form>
+  {% else %}
+  <span class="badge text-bg-secondary">DEMO · sync deshabilitado</span>
+  {% endif %}
+</div>
+{% include "ml/_tabs.html" %}
+<div class="panel">
+  <div class="table-responsive">
+    <table class="table table-hover align-middle {% if rows %}datatable{% endif %}">
+      <thead>
+        <tr>
+          <th>Movimiento</th>
+          <th>Concepto</th>
+          <th>Estado</th>
+          <th>Medio</th>
+          <th>Monto</th>
+          <th>Neto</th>
+          <th>Fecha</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for r in rows %}
+        <tr>
+          <td><strong>{{ r.mp_payment_id }}</strong></td>
+          <td>{{ r.descripcion or 'Ingreso Mercado Pago' }}</td>
+          <td>{{ r.status }}{% if r.status_detail %}<div class="small text-muted">{{ r.status_detail }}</div>{% endif %}</td>
+          <td>{{ r.payment_method or r.payment_type or '—' }}</td>
+          <td>{{ clp(r.transaction_amount) }}</td>
+          <td>{{ clp(r.net_received) }}</td>
+          <td class="text-nowrap small">{{ (r.date_approved or r.date_created or '')[:19] }}</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="7" class="text-muted">Sin ingresos. Sincronice la cuenta de Mercado Pago.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

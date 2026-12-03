@@ -1,0 +1,7 @@
+<ul class="nav nav-pills flex-wrap gap-1 mb-3">
+  <li class="nav-item"><a class="nav-link {% if request.endpoint=='ml_home' %}active{% endif %}" href="{{ url_for('ml_home') }}">Resumen</a></li>
+  <li class="nav-item"><a class="nav-link {% if request.endpoint=='ml_ordenes' %}active{% endif %}" href="{{ url_for('ml_ordenes') }}">Órdenes</a></li>
+  <li class="nav-item"><a class="nav-link {% if request.endpoint=='ml_ingresos' %}active{% endif %}" href="{{ url_for('ml_ingresos') }}">Ingresos</a></li>
+  <li class="nav-item"><a class="nav-link {% if request.endpoint=='ml_pagos' %}active{% endif %}" href="{{ url_for('ml_pagos') }}">Pagos</a></li>
+  <li class="nav-item"><a class="nav-link {% if request.endpoint=='ml_config' %}active{% endif %}" href="{{ url_for('ml_config') }}">Configuración</a></li>
+</ul>
