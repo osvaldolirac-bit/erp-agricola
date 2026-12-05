@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import math
 import re
 import secrets
 import sqlite3
@@ -1375,6 +1376,142 @@ def cuenta_pdf_bytes(cuenta, abonos, empresa_row) -> bytes:
     return raw.encode("latin-1") if isinstance(raw, str) else bytes(raw)
 
 
+def resumen_vista360(abonos, cots) -> dict:
+    """Sumas y porcentajes de la Vista 360.
+
+    Cotización activa = aprobada. El pago es abonos / suma de activas.
+    Aceptadas y rechazadas son cantidades sobre el total de cotizaciones.
+    """
+
+    def _num(row, key):
+        try:
+            return float(row[key] or 0)
+        except (KeyError, TypeError, ValueError, IndexError):
+            return 0.0
+
+    def _estado(row):
+        try:
+            return str(row["estado"] or "").strip().lower()
+        except (KeyError, TypeError, IndexError):
+            return ""
+
+    movimientos = list(abonos or [])
+    items = list(cots or [])
+    sum_abonos = sum(_num(a, "monto") for a in movimientos)
+    sum_cots = sum(_num(c, "total") for c in items)
+    apr = [c for c in items if _estado(c) == "aprobada"]
+    rec = [c for c in items if _estado(c) == "rechazada"]
+    curso = [c for c in items if _estado(c) not in ("aprobada", "rechazada")]
+    sum_apr = sum(_num(c, "total") for c in apr)
+    sum_rec = sum(_num(c, "total") for c in rec)
+    sum_curso = sum(_num(c, "total") for c in curso)
+
+    def _pct(parte, total):
+        if not total:
+            return 0
+        return int(round(100.0 * float(parte) / float(total)))
+
+    return {
+        "n_abonos": len(movimientos),
+        "sum_abonos": sum_abonos,
+        "n_cots": len(items),
+        "sum_cots": sum_cots,
+        "n_apr": len(apr),
+        "sum_apr": sum_apr,
+        "n_rec": len(rec),
+        "sum_rec": sum_rec,
+        "n_curso": len(curso),
+        "sum_curso": sum_curso,
+        "pct_pago": _pct(sum_abonos, sum_apr),
+        "pct_apr": _pct(len(apr), len(items)),
+        "pct_rec": _pct(len(rec), len(items)),
+    }
+
+
+def _pdf_anillo(pdf, x, y, d, pct, color):
+    """Dona en el PDF. El arco parte arriba y avanza en el sentido del reloj."""
+    r = d / 2.0
+    cx = x + r
+    cy = y + r
+    pdf.set_fill_color(230, 232, 236)
+    pdf.ellipse(x, y, d, d, "F")
+    shown = max(0.0, min(100.0, float(pct or 0)))
+    if shown > 0:
+        pdf.set_fill_color(*color)
+        span = 360.0 * shown / 100.0
+        steps = max(1, int(math.ceil(span / 3.0)))
+        k = pdf.k
+        page_h = pdf.h
+
+        def _pt(vx, vy):
+            return vx * k, (page_h - vy) * k
+
+        xc, yc = _pt(cx, cy)
+        for i in range(steps):
+            a1 = span * i / steps
+            a2 = span * (i + 1) / steps
+            rad = r + 0.15
+            x1, y1 = _pt(cx + rad * math.sin(math.radians(a1)), cy - rad * math.cos(math.radians(a1)))
+            x2, y2 = _pt(cx + rad * math.sin(math.radians(a2)), cy - rad * math.cos(math.radians(a2)))
+            pdf._out(f"{xc:.2f} {yc:.2f} m {x1:.2f} {y1:.2f} l {x2:.2f} {y2:.2f} l h f")
+    hole = d * 0.62
+    pdf.set_fill_color(255, 255, 255)
+    pdf.ellipse(cx - hole / 2.0, cy - hole / 2.0, hole, hole, "F")
+    pdf.set_text_color(26, 43, 60)
+    pdf.set_font("Helvetica", "B", 7)
+    pdf.set_xy(x, cy - 2.1)
+    pdf.cell(d, 4.2, _pdf_txt(f"{int(round(float(pct or 0)))}%"), align="C")
+
+
+def _pdf_donas_vista360(pdf, y, resumen):
+    """Tres donas: pago, aceptadas y rechazadas."""
+    donas = (
+        (
+            "Pago",
+            "cotizaciones activas",
+            resumen["pct_pago"],
+            (31, 122, 77),
+            f"$ {fmt_clp_plain(resumen['sum_abonos'])}",
+            f"de $ {fmt_clp_plain(resumen['sum_apr'])}",
+        ),
+        (
+            "Aceptadas",
+            "del total",
+            resumen["pct_apr"],
+            (22, 58, 95),
+            f"{resumen['n_apr']} de {resumen['n_cots']}",
+            f"$ {fmt_clp_plain(resumen['sum_apr'])}",
+        ),
+        (
+            "Rechazadas",
+            "del total",
+            resumen["pct_rec"],
+            (180, 35, 24),
+            f"{resumen['n_rec']} de {resumen['n_cots']}",
+            f"$ {fmt_clp_plain(resumen['sum_rec'])}",
+        ),
+    )
+    d = 18.0
+    for i, (titulo, sub, pct, color, linea, monto) in enumerate(donas):
+        x = 12.0 + i * 64.0
+        _pdf_anillo(pdf, x, y, d, pct, color)
+        tx = x + d + 1.6
+        pdf.set_xy(tx, y + 1.2)
+        pdf.set_text_color(*color)
+        pdf.set_font("Helvetica", "B", 8)
+        pdf.cell(42, 4, _pdf_txt(titulo), ln=1)
+        pdf.set_x(tx)
+        pdf.set_text_color(91, 107, 124)
+        pdf.set_font("Helvetica", "", 7)
+        pdf.cell(42, 3.4, _pdf_txt(sub), ln=1)
+        pdf.set_x(tx)
+        pdf.cell(42, 3.4, _pdf_txt(linea), ln=1)
+        pdf.set_x(tx)
+        pdf.cell(42, 3.4, _pdf_txt(monto), ln=1)
+    pdf.set_y(y + d + 2)
+    pdf.set_text_color(26, 43, 60)
+
+
 def estado_cuenta_pdf_bytes(cliente, cuentas, abonos, cots, deuda, empresa_row) -> bytes:
     """PDF Vista 360 / estado de cuenta del cliente."""
     if FPDF is None:
@@ -1409,7 +1546,11 @@ def estado_cuenta_pdf_bytes(cliente, cuentas, abonos, cots, deuda, empresa_row) 
     pdf.cell(60, 8, _pdf_txt("Deuda abierta"), border=1, fill=True)
     pdf.cell(50, 8, _pdf_txt(f"$ {fmt_clp_plain(deuda)}"), border=1, align="R", fill=True, ln=1)
 
-    pdf.ln(5)
+    resumen = resumen_vista360(abonos, cots)
+    pdf.ln(3)
+    _pdf_donas_vista360(pdf, pdf.get_y(), resumen)
+
+    pdf.ln(3)
     pdf.set_font("Helvetica", "B", 11)
     pdf.set_text_color(22, 58, 95)
     pdf.cell(0, 7, _pdf_txt("Cuentas por cobrar"), ln=1)
@@ -1456,6 +1597,13 @@ def estado_cuenta_pdf_bytes(cliente, cuentas, abonos, cots, deuda, empresa_row) 
             pdf.cell(aw[1], 6, _pdf_txt(a["documento"] if "documento" in a.keys() else ""), border=1)
             pdf.cell(aw[2], 6, _pdf_txt(f"$ {fmt_clp_plain(a['monto'])}"), border=1, align="R")
             pdf.cell(aw[3], 6, _pdf_txt(a["medio"] if "medio" in a.keys() else ""), border=1, ln=1)
+    pdf.set_font("Helvetica", "B", 8)
+    pdf.set_fill_color(238, 242, 247)
+    pdf.set_text_color(26, 43, 60)
+    pdf.cell(aw[0], 6, _pdf_txt("Total"), border=1, fill=True)
+    pdf.cell(aw[1], 6, _pdf_txt(f"{resumen['n_abonos']} abonos"), border=1, fill=True)
+    pdf.cell(aw[2], 6, _pdf_txt(f"$ {fmt_clp_plain(resumen['sum_abonos'])}"), border=1, align="R", fill=True)
+    pdf.cell(aw[3], 6, "", border=1, fill=True, ln=1)
 
     pdf.ln(5)
     pdf.set_font("Helvetica", "B", 11)
@@ -1480,6 +1628,25 @@ def estado_cuenta_pdf_bytes(cliente, cuentas, abonos, cots, deuda, empresa_row) 
             pdf.cell(cw[2], 6, _pdf_txt(titulo)[:40], border=1)
             pdf.cell(cw[3], 6, _pdf_txt(estado_label_cot(c["estado"] if "estado" in c.keys() else None)), border=1)
             pdf.cell(cw[4], 6, _pdf_txt(f"$ {fmt_clp_plain(c['total'] if 'total' in c.keys() else 0)}"), border=1, align="R", ln=1)
+    pdf.set_font("Helvetica", "B", 8)
+    pdf.set_fill_color(238, 242, 247)
+    pdf.set_text_color(26, 43, 60)
+    pdf.cell(cw[0] + cw[1], 6, _pdf_txt("Total"), border=1, fill=True)
+    pdf.cell(cw[2], 6, _pdf_txt(f"{resumen['n_cots']} cotizaciones"), border=1, fill=True)
+    pdf.cell(cw[3], 6, "", border=1, fill=True)
+    pdf.cell(cw[4], 6, _pdf_txt(f"$ {fmt_clp_plain(resumen['sum_cots'])}"), border=1, align="R", fill=True, ln=1)
+    pdf.set_font("Helvetica", "", 8)
+    pdf.set_text_color(80, 80, 80)
+    pdf.cell(
+        0,
+        5,
+        _pdf_txt(
+            f"Aceptadas {resumen['n_apr']} · $ {fmt_clp_plain(resumen['sum_apr'])}   "
+            f"Rechazadas {resumen['n_rec']} · $ {fmt_clp_plain(resumen['sum_rec'])}   "
+            f"En curso {resumen['n_curso']} · $ {fmt_clp_plain(resumen['sum_curso'])}"
+        ),
+        ln=1,
+    )
 
     # Sello DEMO sobre tablas del estado de cuenta.
     _pdf_sello_demo_prueba(pdf, 10.0, 60.0, 190.0, 140.0)
