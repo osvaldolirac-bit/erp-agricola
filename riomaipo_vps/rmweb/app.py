@@ -1597,7 +1597,7 @@ def cuentas_360():
     if not cid and clientes:
         cid = clientes[0]["id"]
     cli, cuentas, abonos, cots, deuda = _load_vista360(db, cid)
-    sum_abonos = sum(float(a["monto"] or 0) for a in abonos)
+    resumen = core.resumen_vista360(abonos, cots)
     db.close()
     return render_template(
         "cuentas/vista360.html",
@@ -1607,7 +1607,8 @@ def cuentas_360():
         cli=cli,
         cuentas=cuentas,
         abonos=abonos,
-        sum_abonos=sum_abonos,
+        sum_abonos=resumen["sum_abonos"],
+        resumen=resumen,
         cots=cots,
         deuda=deuda,
     )
