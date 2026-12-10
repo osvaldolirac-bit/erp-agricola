@@ -8,6 +8,12 @@ from flask import flash, render_template, request, url_for
 from demo_web.services.demo_loader import bind_user_session, get_demo_module
 from demo_web.services.module_runner import redirect_module, store_pdf
 from demo_web.services.native._helpers import hoy_demo
+from demo_web.services.notas_compra import (
+    ajustar_montos_df,
+    ensure_tipo_documento,
+    etiqueta_tipo_documento,
+    sql_excluir_notas,
+)
 
 SECCIONES = [
     ("pendientes", "🔴 PENDIENTES"),
@@ -113,12 +119,27 @@ def _pdf_url(demo, blob, archivo: str) -> str | None:
     return url_for("modules.pdf_download", token=token)
 
 
+def _preparar_deuda_df(conn, df):
+    ensure_tipo_documento(conn)
+    if df is None or df.empty:
+        return df
+    if "tipo_documento" not in df.columns:
+        df = df.copy()
+        df["tipo_documento"] = "33"
+    return ajustar_montos_df(conn, df)
+
+
 def _pendientes_pdf(demo, conn, hoy: date) -> str | None:
+    ensure_tipo_documento(conn)
     dfp = demo._cargar_facturas_pendientes_saldo(conn).sort_values("fecha_vencimiento")
     if dfp.empty:
         return None
+    if "tipo_documento" in dfp.columns:
+        dfp = dfp.copy()
+        dfp["tipo_doc"] = dfp["tipo_documento"].map(lambda c: etiqueta_tipo_documento(str(c or "33")))
     dfp_show = dfp.rename(columns={
         "nro_documento": "N° DOCUMENTO",
+        "tipo_doc": "TIPO DOC",
         "proveedor": "PROVEEDOR",
         "razon_social": "RAZÓN SOCIAL",
         "fecha_vencimiento": "VENCIMIENTO",
@@ -127,12 +148,11 @@ def _pendientes_pdf(demo, conn, hoy: date) -> str | None:
         "monto_pagado": "ABONADO",
         "saldo": "SALDO",
     }).drop(columns=["id"], errors="ignore")
-    dfp_show = dfp_show[
-        [
-            "N° DOCUMENTO", "PROVEEDOR", "RAZÓN SOCIAL", "VENCIMIENTO", "DÍAS VENC.",
-            "MONTO DOC.", "ABONADO", "SALDO",
-        ]
+    cols_pdf = [
+        "N° DOCUMENTO", "TIPO DOC", "PROVEEDOR", "RAZÓN SOCIAL", "VENCIMIENTO", "DÍAS VENC.",
+        "MONTO DOC.", "ABONADO", "SALDO",
     ]
+    dfp_show = dfp_show[[c for c in cols_pdf if c in dfp_show.columns]]
     estilo = getattr(demo, "_pdf_estilo_tesoreria_vencida", None)
     blob = demo.generar_pdf_blob(
         dfp_show,
@@ -148,17 +168,24 @@ def _pendientes_pdf(demo, conn, hoy: date) -> str | None:
 
 
 def _deuda_pdf(demo, conn, proveedor: str) -> str | None:
+    ensure_tipo_documento(conn)
     dfpr = pd.read_sql_query(
-        """SELECT nro_documento, fecha_vencimiento, monto_total,
-                  COALESCE(monto_pagado, 0) AS monto_pagado
+        """SELECT id, nro_documento, fecha_vencimiento, monto_total,
+                  COALESCE(monto_pagado, 0) AS monto_pagado,
+                  COALESCE(tipo_documento, '33') AS tipo_documento
            FROM facturas
            WHERE proveedor=? AND estado='Pendiente' AND nro_documento NOT LIKE '%_P' AND monto_total > 0
+           """ + sql_excluir_notas() + """
            ORDER BY fecha_vencimiento ASC""",
         conn,
         params=(proveedor,),
     )
     if dfpr.empty:
         return None
+    dfpr = _preparar_deuda_df(conn, dfpr)
+    if dfpr.empty:
+        return None
+    dfpr["tipo_doc"] = dfpr["tipo_documento"].map(lambda c: etiqueta_tipo_documento(str(c or "33")))
     dfpr["saldo_pendiente"] = dfpr.apply(
         lambda r: demo._saldo_pendiente_factura(r["monto_total"], r["monto_pagado"]),  # noqa: SLF001
         axis=1,
@@ -167,14 +194,18 @@ def _deuda_pdf(demo, conn, proveedor: str) -> str | None:
     if dfpr.empty:
         return None
     dfpr_show = dfpr.rename(columns={
-        "monto_total": "monto_doc",
-        "monto_pagado": "abonado",
-    })
+        "nro_documento": "N° DOCUMENTO",
+        "tipo_doc": "TIPO DOC",
+        "fecha_vencimiento": "VENCIMIENTO",
+        "monto_total": "MONTO DOC.",
+        "monto_pagado": "ABONADO",
+        "saldo_pendiente": "SALDO",
+    })[["N° DOCUMENTO", "TIPO DOC", "VENCIMIENTO", "MONTO DOC.", "ABONADO", "SALDO"]]
     estilo = getattr(demo, "_pdf_estilo_tesoreria_vencida", None)
     blob = demo.generar_pdf_blob(
         dfpr_show,
         f"DEUDA {proveedor}",
-        campo_suma_forzado="saldo_pendiente",
+        campo_suma_forzado="SALDO",
         estilo_celda_fn=estilo,
     )
     safe = proveedor.lower().replace(" ", "_")[:40]
@@ -191,6 +222,7 @@ def _historial_pdf(demo, conn, fi: date, ff: date, bsq: str, met: str) -> str | 
 
 
 def _pendientes_rows(demo, conn, hoy: date) -> tuple[list[dict], str, int]:
+    ensure_tipo_documento(conn)
     dfp = demo._cargar_facturas_pendientes_saldo(conn).sort_values("fecha_vencimiento")
     if dfp.empty:
         return [], demo.f_peso(0), 0
@@ -202,6 +234,7 @@ def _pendientes_rows(demo, conn, hoy: date) -> tuple[list[dict], str, int]:
         rows.append(
             {
                 "nro_documento": r["nro_documento"],
+                "tipo_doc": etiqueta_tipo_documento(str(r.get("tipo_documento") or "33")),
                 "proveedor": r["proveedor"],
                 "razon_social": r.get("razon_social") or "La Concepción",
                 "fecha_vencimiento": venc.strftime("%d-%m-%Y"),
@@ -216,9 +249,11 @@ def _pendientes_rows(demo, conn, hoy: date) -> tuple[list[dict], str, int]:
 
 
 def _deuda_rows(demo, conn, proveedor: str | None) -> tuple[list[str], list[dict], str | None, str]:
+    ensure_tipo_documento(conn)
     prvs = pd.read_sql_query(
         """SELECT DISTINCT proveedor FROM facturas
            WHERE estado='Pendiente' AND nro_documento NOT LIKE '%_P' AND monto_total > 0
+           """ + sql_excluir_notas() + """
            ORDER BY proveedor""",
         conn,
     )
@@ -229,13 +264,16 @@ def _deuda_rows(demo, conn, proveedor: str | None) -> tuple[list[str], list[dict
     dfpr = pd.read_sql_query(
         """SELECT id, nro_documento, fecha_vencimiento, monto_total,
                   COALESCE(monto_pagado, 0) AS monto_pagado,
-                  COALESCE(NULLIF(TRIM(razon_social), ''), '') AS razon_social
+                  COALESCE(NULLIF(TRIM(razon_social), ''), '') AS razon_social,
+                  COALESCE(tipo_documento, '33') AS tipo_documento
            FROM facturas
            WHERE proveedor=? AND estado='Pendiente' AND nro_documento NOT LIKE '%_P' AND monto_total > 0
+           """ + sql_excluir_notas() + """
            ORDER BY fecha_vencimiento ASC""",
         conn,
         params=(psel,),
     )
+    dfpr = _preparar_deuda_df(conn, dfpr)
     dfpr["saldo"] = dfpr.apply(
         lambda r: demo._saldo_pendiente_factura(r["monto_total"], r["monto_pagado"]),  # noqa: SLF001
         axis=1,
@@ -249,6 +287,7 @@ def _deuda_rows(demo, conn, proveedor: str | None) -> tuple[list[str], list[dict
             {
                 "id": int(r["id"]),
                 "nro_documento": r["nro_documento"],
+                "tipo_doc": etiqueta_tipo_documento(str(r.get("tipo_documento") or "33")),
                 "fecha_vencimiento": pd.to_datetime(r["fecha_vencimiento"]).strftime("%d-%m-%Y"),
                 "monto_total": demo.f_peso(r["monto_total"]),
                 "monto_pagado": demo.f_peso(abonado_f),
@@ -364,18 +403,22 @@ def _enviar_correo_pago_interno(demo, conn, proveedor, documentos, monto_total, 
 
 
 def _docs_pendientes_proveedor(demo, conn, proveedor: str) -> pd.DataFrame:
+    ensure_tipo_documento(conn)
     dfpr = pd.read_sql_query(
         """SELECT id, nro_documento, fecha_vencimiento, monto_total,
                   COALESCE(monto_pagado, 0) AS monto_pagado,
-                  COALESCE(NULLIF(TRIM(razon_social), ''), '') AS razon_social
+                  COALESCE(NULLIF(TRIM(razon_social), ''), '') AS razon_social,
+                  COALESCE(tipo_documento, '33') AS tipo_documento
            FROM facturas
            WHERE proveedor=? AND estado='Pendiente' AND nro_documento NOT LIKE '%_P' AND monto_total > 0
+           """ + sql_excluir_notas() + """
            ORDER BY fecha_vencimiento ASC""",
         conn,
         params=(proveedor,),
     )
     if dfpr.empty:
         return dfpr
+    dfpr = _preparar_deuda_df(conn, dfpr)
     dfpr["saldo"] = dfpr.apply(
         lambda r: demo._saldo_pendiente_factura(r["monto_total"], r["monto_pagado"]),  # noqa: SLF001
         axis=1,
