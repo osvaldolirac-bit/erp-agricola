@@ -6,6 +6,19 @@ from flask import flash, render_template, request, session, url_for
 from demo_web.services.demo_loader import bind_user_session, get_demo_module
 from demo_web.services.module_runner import redirect_module, store_pdf
 from demo_web.services.native._helpers import hoy_demo, parse_date
+from demo_web.services.notas_compra import (
+    TIPOS_DOCUMENTO,
+    ensure_tipo_documento,
+    es_nc,
+    es_nd,
+    es_nota,
+    etiqueta_tipo_documento,
+    imputar_nota_en_centros,
+    listar_facturas_para_nota,
+    normalizar_tipo_documento,
+    refrescar_estado_por_notas,
+    saldo_factura,
+)
 
 SECCIONES = [
     ("historial", "HISTORIAL"),
@@ -132,8 +145,26 @@ def _proveedores_options(conn) -> list[dict]:
     ]
 
 
+def _etiqueta_nota(tipo, origen_id, origenes: dict) -> str:
+    codigo = str(tipo or "33")
+    texto = etiqueta_tipo_documento(codigo)
+    if es_nota(codigo):
+        nro = origenes.get(int(origen_id or 0), "")
+        if nro:
+            return f"{texto} · {nro}"
+    return texto
+
+
+def _tipo_ingreso() -> str:
+    tipo = normalizar_tipo_documento(request.form.get("tipo_documento"))
+    if request.form.get("sin_doc") == "1" and tipo == "33":
+        return "INT"
+    return tipo
+
+
 def _historial(demo, conn) -> dict:
     _ensure_folio_interno_col(conn)
+    ensure_tipo_documento(conn)
     hoy = hoy_demo(demo)
     fi_def = demo._fecha_minima_facturas_compras(conn)
     row_fc = conn.execute(
@@ -149,9 +180,11 @@ def _historial(demo, conn) -> dict:
                IFNULL(razon_social, 'ERP Demo Agrícola') AS razon_social,
                fecha_compra, fecha_vencimiento, {SQL_ETIQUETA_TIPO} AS tipo,
                COALESCE(NULLIF(TRIM(tipo_gasto), ''), ?) AS tipo_gasto_cc,
-               concepto, monto_total
+               concepto, monto_total,
+               COALESCE(tipo_documento, '33') AS tipo_documento,
+               COALESCE(factura_origen_id, 0) AS factura_origen_id
         FROM facturas
-        WHERE monto_total > 0 AND nro_documento NOT LIKE '%_P'
+        WHERE ABS(monto_total) > 0.001 AND nro_documento NOT LIKE '%_P'
           AND fecha_compra BETWEEN ? AND ?
     """
     params: list = [demo.TIPO_GASTO_SIN_CLASIFICAR, str(fi), str(ff)]
@@ -165,11 +198,18 @@ def _historial(demo, conn) -> dict:
     sql += " ORDER BY id DESC"
     df = pd.read_sql_query(sql, conn, params=params)
 
+    origenes = {
+        int(i): str(n or "")
+        for i, n in conn.execute(
+            "SELECT id, nro_documento FROM facturas WHERE IFNULL(nro_documento,'') NOT LIKE '%_P'"
+        )
+    }
     siguientes_por_razon: dict[str, str] = {}
     rows = []
     for _, r in df.iterrows():
         nro = str(r["nro_documento"] or "").strip()
-        es_interno = _es_documento_interno(nro)
+        tipo_doc = str(r.get("tipo_documento") or "33")
+        es_interno = tipo_doc == "INT" or _es_documento_interno(nro)
         folio = "" if es_interno else (r["folio_interno"] or "").strip()
         razon = str(r["razon_social"] or "").strip()
         if razon not in siguientes_por_razon:
@@ -187,19 +227,31 @@ def _historial(demo, conn) -> dict:
                 "fecha_compra": str(r["fecha_compra"])[:10],
                 "fecha_vencimiento": str(r["fecha_vencimiento"] or r["fecha_compra"])[:10],
                 "tipo": r["tipo"],
+                "tipo_documento": tipo_doc,
+                "tipo_doc": _etiqueta_nota(tipo_doc, r.get("factura_origen_id"), origenes),
                 "tipo_gasto_cc": r["tipo_gasto_cc"],
                 "concepto": (r["concepto"] or "")[:120],
                 "concepto_full": r["concepto"] or "",
-                "monto_total": demo.f_peso(r["monto_total"]),
+                "monto_total": (
+                    "-" + demo.f_peso(abs(float(r["monto_total"] or 0)))
+                    if float(r["monto_total"] or 0) < 0
+                    else demo.f_peso(r["monto_total"])
+                ),
                 "monto_raw": float(r["monto_total"] or 0),
             }
         )
     pdf_url = None
     if not df.empty:
+        df = df.copy()
+        df["tipo_doc"] = [
+            _etiqueta_nota(t, o, origenes)
+            for t, o in zip(df["tipo_documento"], df["factura_origen_id"])
+        ]
         df_pdf = df.rename(
             columns={
                 "folio_interno": "CORRELATIVO",
                 "nro_documento": "N° DOCUMENTO",
+                "tipo_doc": "TIPO DOC",
                 "proveedor": "PROVEEDOR",
                 "razon_social": "RAZÓN SOCIAL",
                 "fecha_compra": "FECHA COMPRA",
@@ -212,6 +264,7 @@ def _historial(demo, conn) -> dict:
         cols_pdf = [
             "CORRELATIVO",
             "N° DOCUMENTO",
+            "TIPO DOC",
             "PROVEEDOR",
             "RAZÓN SOCIAL",
             "FECHA COMPRA",
@@ -288,6 +341,7 @@ def _historial(demo, conn) -> dict:
         "factura_opts": factura_opts,
         "razones_sociales": razones,
         "tipos_gasto_historial": tipos_gasto,
+        "tipos_documento": TIPOS_DOCUMENTO,
         "proveedores_hist": proveedores,
     }
 
@@ -324,6 +378,7 @@ def _gather_ingreso(demo, conn) -> dict:
     ]
     car_total = sum(i["t"] for i in car)
     proveedores = _proveedores_options(conn)
+    ensure_tipo_documento(conn)
     return {
         "modo_ingreso": modo,
         "modos_ingreso": MODOS_INGRESO,
@@ -339,6 +394,8 @@ def _gather_ingreso(demo, conn) -> dict:
         "car_total_bruto": demo.f_peso(car_total * 1.19) if car else "",
         "car_count": len(car),
         "hoy": hoy_demo(demo).isoformat(),
+        "tipos_documento": TIPOS_DOCUMENTO,
+        "facturas_nota": listar_facturas_para_nota(conn),
     }
 
 
@@ -491,14 +548,126 @@ def _post_add_car(demo) -> dict:
     return {"ok": True, "msg": "Ítem agregado al carro."}
 
 
+def _post_save_nota(demo, conn) -> dict:
+    """ND suma y NC resta, siempre sobre una factura ya registrada."""
+    ensure_tipo_documento(conn)
+    tipo = _tipo_ingreso()
+    if not es_nota(tipo):
+        return {"ok": False, "msg": "Elija nota de débito o nota de crédito."}
+    nro = (request.form.get("nro_doc") or "").strip()
+    if not nro:
+        return {"ok": False, "msg": "Ingrese el número de la nota."}
+    try:
+        origen_id = int(request.form.get("factura_origen_id") or 0)
+        monto = float(request.form.get("monto") or 0)
+    except (TypeError, ValueError):
+        return {"ok": False, "msg": "Factura o monto inválido."}
+    if origen_id <= 0:
+        return {"ok": False, "msg": "Elija la factura ya registrada."}
+    if monto <= 0:
+        return {"ok": False, "msg": "El monto debe ser mayor a cero."}
+    fe = request.form.get("fecha_emision") or str(hoy_demo(demo))
+    fv = request.form.get("fecha_vence") or fe
+    origen = conn.execute(
+        """
+        SELECT id, nro_documento, proveedor, COALESCE(razon_social, ''),
+               COALESCE(tipo_gasto, ''), monto_total, COALESCE(monto_pagado, 0),
+               COALESCE(estado, ''), COALESCE(tipo_documento, '33')
+        FROM facturas
+        WHERE id=? AND IFNULL(nro_documento, '') NOT LIKE '%_P'
+        """,
+        (origen_id,),
+    ).fetchone()
+    if not origen:
+        return {"ok": False, "msg": "La factura elegida no está registrada."}
+    origen_nro = str(origen[1] or "").strip()
+    if str(origen[8] or "33") != "33" or _es_documento_interno(origen_nro):
+        return {"ok": False, "msg": "La nota solo se asigna a una factura."}
+    prov = str(origen[2] or "").strip()
+    razones = list(getattr(demo, "RAZONES_SOCIALES_COMPRAS", []) or [])
+    razon = str(origen[3] or "").strip() or (razones[0] if razones else "")
+    tipo_gasto = str(origen[4] or "").strip() or "Sin clasificar"
+    saldo = saldo_factura(conn, origen_id, origen[5], origen[6])
+    if es_nc(tipo) and monto > saldo + 0.01:
+        return {
+            "ok": False,
+            "msg": (
+                f"La nota de crédito no puede superar el saldo de la factura {origen_nro} "
+                f"({demo.f_peso(max(saldo, 0))})."
+            ),
+        }
+    repetida = conn.execute(
+        """
+        SELECT 1 FROM facturas
+        WHERE nro_documento=? AND proveedor=? AND IFNULL(nro_documento, '') NOT LIKE '%_P'
+        """,
+        (nro, prov),
+    ).fetchone()
+    if repetida:
+        return {"ok": False, "msg": "Ya existe un documento con ese número para este proveedor."}
+    concepto = (request.form.get("concepto") or "").strip() or f"{tipo} factura {origen_nro}"
+    signo = -1 if es_nc(tipo) else 1
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        conn.execute(
+            """
+            INSERT INTO facturas (
+                nro_documento, proveedor, fecha_compra, fecha_vencimiento, monto_total,
+                tipo, concepto, razon_social, tipo_gasto, estado, tipo_documento, factura_origen_id
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
+            """,
+            (
+                nro, prov, fe, fv, signo * monto, "Gasto Operacional", concepto,
+                razon, tipo_gasto, "Pendiente" if es_nd(tipo) else "Aplicada", tipo, origen_id,
+            ),
+        )
+        imputar_nota_en_centros(
+            conn,
+            origen_nro=origen_nro,
+            proveedor=prov,
+            nota_nro=nro,
+            monto_abs=monto,
+            signo=signo,
+            fecha=fe,
+            vence=fv,
+            concepto=concepto,
+            razon=razon,
+            tipo_gasto=tipo_gasto,
+            tipo_doc=tipo,
+            origen_monto=float(origen[5] or 0),
+        )
+        refrescar_estado_por_notas(conn, origen_id)
+        conn.commit()
+    except Exception as exc:
+        conn.rollback()
+        return {"ok": False, "msg": f"No se pudo guardar la nota: {exc}"}
+    if es_nc(tipo):
+        msg = f"NC (61) {nro} restó {demo.f_peso(monto)} a la factura {origen_nro}."
+    else:
+        msg = (
+            f"ND (56) {nro} quedó ligada a la factura {origen_nro} "
+            f"y por pagar aparte en tesorería ({demo.f_peso(monto)})."
+        )
+    demo.registrar_accion("COMPRA", msg)
+    return {"ok": True, "msg": msg}
+
+
 def _post_save_agro(demo, conn) -> dict:
     from erp_inventario_ia import poblar_ingredientes_inventario
 
+    ensure_tipo_documento(conn)
+    if es_nota(_tipo_ingreso()):
+        return _post_save_nota(demo, conn)
+    tipo_doc = _tipo_ingreso()
     nro = (request.form.get("nro_doc") or "").strip()
+    if nro.upper() == "AUTOGENERADO":
+        nro = ""
     prov = (request.form.get("proveedor") or "").strip()
     fe = request.form.get("fecha_emision") or str(hoy_demo(demo))
     fv = request.form.get("fecha_vence") or str(hoy_demo(demo))
     car = _get_car()
+    if tipo_doc == "INT" and not nro:
+        nro = _folio_interno(conn, fe)
     if not nro or not prov:
         return {"ok": False, "msg": "Proveedor y número de documento son obligatorios."}
     if not car:
@@ -511,9 +680,9 @@ def _post_save_agro(demo, conn) -> dict:
     tipo_gasto = (request.form.get("tipo_gasto") or "Agroquímicos").strip() or "Agroquímicos"
     conn.execute(
         """INSERT INTO facturas
-           (nro_documento, proveedor, fecha_compra, fecha_vencimiento, monto_total, concepto, razon_social, tipo_gasto)
-           VALUES (?,?,?,?,?,?,?,?)""",
-        (nro, prov, fe, fv, total_bruto, concepto, razon, tipo_gasto),
+           (nro_documento, proveedor, fecha_compra, fecha_vencimiento, monto_total, concepto, razon_social, tipo_gasto, tipo_documento)
+           VALUES (?,?,?,?,?,?,?,?,?)""",
+        (nro, prov, fe, fv, total_bruto, concepto, razon, tipo_gasto, tipo_doc),
     )
     for i in car:
         if i.get("nuevo") or i.get("id") is None:
@@ -536,10 +705,14 @@ def _post_save_agro(demo, conn) -> dict:
 
 
 def _post_save_gastos(demo, conn) -> dict:
+    ensure_tipo_documento(conn)
+    if es_nota(_tipo_ingreso()):
+        return _post_save_nota(demo, conn)
+    tipo_doc = _tipo_ingreso()
     prov = (request.form.get("proveedor") or "").strip()
     fe = request.form.get("fecha_emision") or str(hoy_demo(demo))
     fv = request.form.get("fecha_vence") or str(hoy_demo(demo))
-    sin_doc = request.form.get("sin_doc") == "1"
+    sin_doc = tipo_doc == "INT" or request.form.get("sin_doc") == "1"
     nro = (request.form.get("nro_doc") or "").strip()
     razon = request.form.get("razon_social") or demo.RAZONES_SOCIALES_COMPRAS[0]
     concepto = (request.form.get("concepto") or "").strip()
@@ -564,14 +737,18 @@ def _post_save_gastos(demo, conn) -> dict:
     imp = mt if iva_bruto else mt / 1.19
     conn.execute(
         """INSERT INTO facturas (nro_documento, proveedor, fecha_compra, fecha_vencimiento, monto_total,
-           tipo, concepto, razon_social, tipo_gasto) VALUES (?,?,?,?,?,?,?,?,?)""",
-        (ng, prov, fe, fv, mt, "Gasto Operacional", concepto, razon, tipo_gasto),
+           tipo, concepto, razon_social, tipo_gasto, tipo_documento) VALUES (?,?,?,?,?,?,?,?,?,?)""",
+        (ng, prov, fe, fv, mt, "Gasto Operacional", concepto, razon, tipo_gasto, "INT" if sin_doc else tipo_doc),
     )
     for c in selcc:
         conn.execute(
             """INSERT INTO facturas (nro_documento, proveedor, fecha_compra, fecha_vencimiento, monto_total,
-               tipo, centro_costo, monto_imputado, concepto, razon_social, tipo_gasto) VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
-            (ng + "_P", prov, fe, fv, 0, "Gasto Operacional", c.upper(), imp / len(selcc), concepto, razon, tipo_gasto),
+               tipo, centro_costo, monto_imputado, concepto, razon_social, tipo_gasto, tipo_documento)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (
+                ng + "_P", prov, fe, fv, 0, "Gasto Operacional", c.upper(), imp / len(selcc), concepto, razon, tipo_gasto,
+                "INT" if sin_doc else tipo_doc,
+            ),
         )
     conn.commit()
     demo.registrar_accion("GASTO", ng)
@@ -579,10 +756,14 @@ def _post_save_gastos(demo, conn) -> dict:
 
 
 def _post_save_petroleo(demo, conn) -> dict:
+    ensure_tipo_documento(conn)
+    if es_nota(_tipo_ingreso()):
+        return _post_save_nota(demo, conn)
+    tipo_doc = _tipo_ingreso()
     prov = (request.form.get("proveedor") or "").strip()
     fe = request.form.get("fecha_emision") or str(hoy_demo(demo))
     fv = request.form.get("fecha_vence") or str(hoy_demo(demo))
-    sin_doc = request.form.get("sin_doc") == "1"
+    sin_doc = tipo_doc == "INT" or request.form.get("sin_doc") == "1"
     nro = (request.form.get("nro_doc") or "").strip()
     razon = request.form.get("razon_social") or demo.RAZONES_SOCIALES_COMPRAS[0]
     concepto = (request.form.get("concepto") or "").strip()
@@ -604,8 +785,8 @@ def _post_save_petroleo(demo, conn) -> dict:
     ng = _folio_interno(conn, fe) if sin_doc else nro
     conn.execute(
         """INSERT INTO facturas (nro_documento, proveedor, fecha_compra, fecha_vencimiento, monto_total,
-           tipo, concepto, razon_social, tipo_gasto) VALUES (?,?,?,?,?,?,?,?,?)""",
-        (ng, prov, fe, fv, mt, "Gasto Operacional Petróleo", concepto, razon, "Petróleo"),
+           tipo, concepto, razon_social, tipo_gasto, tipo_documento) VALUES (?,?,?,?,?,?,?,?,?,?)""",
+        (ng, prov, fe, fv, mt, "Gasto Operacional Petróleo", concepto, razon, "Petróleo", "INT" if sin_doc else tipo_doc),
     )
     conn.execute(
         "INSERT INTO petroleo (tipo, litros, proveedor, monto_total_compra, fecha) VALUES (?,?,?,?,?)",
@@ -669,9 +850,10 @@ def _post_asignar_folio_interno(demo, conn) -> dict:
         fid = int(request.form.get("factura_id") or 0)
     except ValueError:
         fid = 0
+    ensure_tipo_documento(conn)
     fila = conn.execute(
         "SELECT id, nro_documento, COALESCE(folio_interno, ''), "
-        "TRIM(COALESCE(razon_social, '')) "
+        "TRIM(COALESCE(razon_social, '')), COALESCE(tipo_documento, '33') "
         "FROM facturas WHERE id=? AND nro_documento NOT LIKE '%_P'",
         (fid,),
     ).fetchone()
@@ -679,7 +861,7 @@ def _post_asignar_folio_interno(demo, conn) -> dict:
         return {"ok": False, "msg": "Documento no encontrado."}
 
     doc = str(fila[1] or "").strip()
-    if _es_documento_interno(doc):
+    if _es_documento_interno(doc) or str(fila[4] or "") == "INT":
         return {
             "ok": False,
             "msg": "El correlativo solo aplica a documentos con N° de factura real (no internos INT-…).",
@@ -717,6 +899,7 @@ def _post_corregir_factura(demo, conn) -> dict:
     clave = (request.form.get("clave_maestra") or "").strip()
     if clave != getattr(demo, "CLAVE_MAESTRA", ""):
         return {"ok": False, "msg": "Clave maestra incorrecta."}
+    ensure_tipo_documento(conn)
     try:
         fid = int(request.form.get("factura_id") or 0)
     except ValueError:
@@ -757,19 +940,64 @@ def _post_corregir_factura(demo, conn) -> dict:
         tg_guardar = "Contratistas"
 
     _ensure_folio_interno_col(conn)
-    folio_new = (request.form.get("folio_interno") or "").strip()
-    # Correlativo solo si el N° documento es factura real; unicidad por razón social.
+    tipo_row = conn.execute(
+        "SELECT COALESCE(tipo_documento, '33'), COALESCE(factura_origen_id, 0) FROM facturas WHERE id=?",
+        (fid,),
+    ).fetchone()
+    tipo_actual = str(tipo_row[0] if tipo_row else "33")
+    origen_nota = int(tipo_row[1] or 0) if tipo_row else 0
+    tipo_nuevo = normalizar_tipo_documento(request.form.get("tipo_documento") or tipo_actual)
+    if es_nota(tipo_actual):
+        tipo_nuevo = tipo_actual
+    elif es_nota(tipo_nuevo):
+        return {
+            "ok": False,
+            "msg": "Para una nota de crédito o débito use Ingreso y asígnela a una factura.",
+        }
     if _es_documento_interno(doc_new):
+        tipo_nuevo = "INT"
+    folio_new = (request.form.get("folio_interno") or "").strip()
+    if tipo_nuevo == "INT" or _es_documento_interno(doc_new):
         folio_new = ""
     elif folio_new and _correlativo_duplicado(conn, folio_new, nrazon, fid):
         return {
             "ok": False,
             "msg": f"El correlativo {folio_new} ya está usado en otra factura de esta razón social.",
         }
+
+    if es_nota(tipo_actual):
+        firmado = -abs(nmonto) if es_nc(tipo_actual) else abs(nmonto)
+        conn.execute(
+            "UPDATE facturas SET nro_documento=?, folio_interno=?, proveedor=?, fecha_compra=?, "
+            "fecha_vencimiento=?, monto_total=?, concepto=?, razon_social=?, tipo_gasto=?, tipo_documento=? "
+            "WHERE id=?",
+            (doc_new, folio_new, prov_new, nfe, nfv, firmado, nconcepto, nrazon, tg_guardar, tipo_actual, fid),
+        )
+        if abs(monto_old) > 0.01:
+            factor = firmado / monto_old
+            conn.execute(
+                """
+                UPDATE facturas
+                SET nro_documento=?, proveedor=?, fecha_compra=?, fecha_vencimiento=?,
+                    concepto=?, razon_social=?, tipo_gasto=?, tipo_documento=?,
+                    monto_imputado = COALESCE(monto_imputado, 0) * ?
+                WHERE nro_documento=? AND proveedor=?
+                """,
+                (
+                    doc_new + "_P", prov_new, nfe, nfv, nconcepto, nrazon, tg_guardar, tipo_actual, factor,
+                    doc_old + "_P", prov_old,
+                ),
+            )
+        if origen_nota:
+            refrescar_estado_por_notas(conn, origen_nota)
+        conn.commit()
+        demo.registrar_accion("COMPRA", f"Corrección {tipo_actual} {doc_new}")
+        return {"ok": True, "msg": "Nota actualizada."}
+
     conn.execute(
         "UPDATE facturas SET nro_documento=?, folio_interno=?, proveedor=?, fecha_compra=?, fecha_vencimiento=?, "
-        "monto_total=?, concepto=?, razon_social=?, tipo_gasto=? WHERE id=?",
-        (doc_new, folio_new, prov_new, nfe, nfv, nmonto, nconcepto, nrazon, tg_guardar, fid),
+        "monto_total=?, concepto=?, razon_social=?, tipo_gasto=?, tipo_documento=? WHERE id=?",
+        (doc_new, folio_new, prov_new, nfe, nfv, nmonto, nconcepto, nrazon, tg_guardar, tipo_nuevo, fid),
     )
     demo._actualizar_tipo_gasto_factura(conn, doc_new, prov_new, tg_guardar)
     n_imp = demo._sincronizar_imputaciones_p_factura(
@@ -785,6 +1013,10 @@ def _post_corregir_factura(demo, conn) -> dict:
         nconcepto,
         nrazon,
         tg_guardar,
+    )
+    conn.execute(
+        "UPDATE facturas SET tipo_documento=? WHERE nro_documento=? AND proveedor=?",
+        (tipo_nuevo, doc_new + "_P", prov_new),
     )
     conn.commit()
     det = f"Corrección ID {fid} — {doc_new} — {nrazon}"
@@ -809,18 +1041,38 @@ def _post_eliminar_factura(demo, conn) -> dict:
         fid = int(request.form.get("factura_id") or 0)
     except ValueError:
         fid = 0
+    ensure_tipo_documento(conn)
     fila = conn.execute(
-        "SELECT id, nro_documento, proveedor FROM facturas WHERE id=? AND nro_documento NOT LIKE '%_P'",
+        "SELECT id, nro_documento, proveedor, COALESCE(tipo_documento, '33'), "
+        "COALESCE(factura_origen_id, 0) FROM facturas WHERE id=? AND nro_documento NOT LIKE '%_P'",
         (fid,),
     ).fetchone()
     if not fila:
         return {"ok": False, "msg": "Documento no encontrado."}
     doc, prov = str(fila[1] or ""), str(fila[2] or "")
+    tipo_doc = str(fila[3] or "33")
+    origen_id = int(fila[4] or 0)
+    if not es_nota(tipo_doc):
+        hijas = conn.execute(
+            """
+            SELECT COUNT(*) FROM facturas
+            WHERE factura_origen_id=? AND tipo_documento IN ('56', '61', 'ND', 'NC')
+              AND IFNULL(nro_documento, '') NOT LIKE '%_P'
+            """,
+            (fid,),
+        ).fetchone()[0]
+        if hijas:
+            return {
+                "ok": False,
+                "msg": "Esta factura tiene notas de crédito o débito. Elimínelas primero.",
+            }
     conn.execute("DELETE FROM facturas WHERE id=?", (fid,))
     conn.execute(
         "DELETE FROM facturas WHERE nro_documento=? AND proveedor=?",
         (doc + "_P", prov),
     )
+    if origen_id:
+        refrescar_estado_por_notas(conn, origen_id)
     conn.commit()
     demo.registrar_accion("BORRADO", doc)
     return {"ok": True, "msg": f"Documento {doc} eliminado."}
@@ -877,6 +1129,8 @@ def view(user_email: str, user_rol: str):
                 result = _post_save_gastos(demo, conn)
             elif action == "save_petroleo":
                 result = _post_save_petroleo(demo, conn)
+            elif action == "save_nota":
+                result = _post_save_nota(demo, conn)
             elif action == "caja_mov":
                 result = _post_caja_mov(demo, conn, user_email)
             elif action == "asignar_folio_interno":

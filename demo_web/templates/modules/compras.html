@@ -46,7 +46,7 @@
         <thead>
           <tr>
             <th style="min-width:9rem">Correlativo</th>
-            <th>N° Doc</th><th>Proveedor</th><th>Razón social</th><th>Fecha</th>
+            <th>N° Doc</th><th>Tipo doc</th><th>Proveedor</th><th>Razón social</th><th>Fecha</th>
             <th>Tipo</th><th>Tipo gasto CC</th><th>Concepto</th><th>Monto</th>
           </tr>
         </thead>
@@ -80,6 +80,7 @@
               {% endif %}
             </td>
             <td>{{ row.nro_documento }}</td>
+            <td>{{ row.tipo_doc }}</td>
             <td>{{ row.proveedor }}</td>
             <td>{{ row.razon_social }}</td>
             <td>{{ row.fecha_compra }}</td>
@@ -143,6 +144,21 @@
         <input type="text" name="nro_documento" class="form-control form-control-sm" value="{{ factura_edit.nro_documento }}" required>
       </div>
       <div class="col-md-2">
+        <label class="form-label small">Tipo doc</label>
+        {% if factura_edit.tipo_documento in ['56', '61', 'ND', 'NC'] %}
+        <input type="text" class="form-control form-control-sm" value="{{ factura_edit.tipo_doc }}" disabled>
+        <input type="hidden" name="tipo_documento" value="{{ factura_edit.tipo_documento }}">
+        {% else %}
+        <select name="tipo_documento" class="form-select form-select-sm">
+          {% for codigo, nombre in tipos_documento %}
+          {% if codigo not in ['56', '61', 'ND', 'NC'] %}
+          <option value="{{ codigo }}" {% if codigo == factura_edit.tipo_documento %}selected{% endif %}>{{ nombre }}</option>
+          {% endif %}
+          {% endfor %}
+        </select>
+        {% endif %}
+      </div>
+      <div class="col-md-2">
         <label class="form-label small">Correlativo</label>
         {% if factura_edit.es_doc_interno %}
         <input type="text" class="form-control form-control-sm" value="" disabled
@@ -167,7 +183,7 @@
       </div>
       <div class="col-md-2">
         <label class="form-label small">Monto bruto ($)</label>
-        <input type="number" name="monto_total" class="form-control form-control-sm" value="{{ factura_edit.monto_raw }}" min="0" step="any" required>
+        <input type="number" name="monto_total" class="form-control form-control-sm" value="{{ factura_edit.monto_raw|abs }}" min="0" step="any" required>
       </div>
       <div class="col-md-4">
         <label class="form-label small">Concepto</label>
@@ -208,18 +224,70 @@
   {% else %}
 
   <div class="panel-card mb-3">
+    <label class="form-label" for="tipoDocumentoCompra">Tipo de documento</label>
+    <select id="tipoDocumentoCompra" class="form-select form-select-sm" style="max-width: 22rem">
+      {% for codigo, nombre in tipos_documento %}
+      <option value="{{ codigo }}">{{ nombre }}</option>
+      {% endfor %}
+    </select>
+    <div class="form-text">Documento interno no lleva correlativo. La ND (56) se paga aparte en tesorería. La NC (61) resta de la factura.</div>
+  </div>
+  <div id="blkNota" class="panel-card mb-3 d-none">
+    <h2 class="h6">Nota sobre una factura</h2>
+    <p class="small text-muted" id="notaAyuda">Elija la factura. El proveedor y la razón social se copian de ella.</p>
+    <form method="post" class="row g-2" id="formNota">
+      <input type="hidden" name="action" value="save_nota">
+      <input type="hidden" name="modo" value="{{ modo_ingreso }}">
+      <input type="hidden" name="tipo_documento" id="tipoNota" value="56">
+      <div class="col-md-3">
+        <label class="form-label">N° de la nota</label>
+        <input type="text" name="nro_doc" class="form-control form-control-sm" required>
+      </div>
+      <div class="col-md-3">
+        <label class="form-label">Proveedor</label>
+        <select id="notaProveedorFiltro" class="form-select form-select-sm">
+          <option value="">Todos</option>
+          {% for p in proveedores %}<option value="{{ p.nombre }}">{{ p.label }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-md-6">
+        <label class="form-label">Factura</label>
+        <select name="factura_origen_id" id="notaFactura" class="form-select form-select-sm" required>
+          <option value="">— Seleccione —</option>
+          {% for f in facturas_nota %}
+          <option value="{{ f.id }}" data-proveedor="{{ f.proveedor }}" data-saldo="{{ f.saldo }}">{{ f.label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-md-3">
+        <label class="form-label">Emisión</label>
+        <input type="date" name="fecha_emision" class="form-control form-control-sm" value="{{ hoy }}" required>
+      </div>
+      <div class="col-md-3">
+        <label class="form-label">Vence</label>
+        <input type="date" name="fecha_vence" class="form-control form-control-sm" value="{{ hoy }}" required>
+      </div>
+      <div class="col-md-3">
+        <label class="form-label">Monto ($)</label>
+        <input type="number" name="monto" class="form-control form-control-sm" min="1" step="1" required>
+      </div>
+      <div class="col-md-3">
+        <label class="form-label">Concepto</label>
+        <input type="text" name="concepto" class="form-control form-control-sm">
+      </div>
+      <div class="col-12">
+        <button type="submit" class="btn btn-primary btn-sm">Guardar nota</button>
+      </div>
+    </form>
+  </div>
+  <div id="blkIngresoNormal">
+  <div class="panel-card mb-3">
     <h2 class="h6">Datos del documento</h2>
     {% if modo_ingreso == 'gastos' %}
     <form method="post">
       <input type="hidden" name="action" value="save_gastos">
+      <input type="hidden" name="tipo_documento" class="tipo-doc-hidden" value="33">
       <div class="row g-2">
-        <div class="col-md-12">
-          <div class="form-check mb-2">
-            <input class="form-check-input" type="checkbox" name="sin_doc" value="1" id="sinDoc"
-                   onchange="toggleNroDoc(this.checked)">
-            <label class="form-check-label small" for="sinDoc">Sin documento oficial (folio interno)</label>
-          </div>
-        </div>
         <div class="col-md-3">
           <label class="form-label">N° Factura / Doc</label>
           <input type="text" name="nro_doc" id="nroDoc" class="form-control form-control-sm" required>
@@ -290,14 +358,8 @@
     {% elif modo_ingreso == 'pet' %}
     <form method="post">
       <input type="hidden" name="action" value="save_petroleo">
+      <input type="hidden" name="tipo_documento" class="tipo-doc-hidden" value="33">
       <div class="row g-2">
-        <div class="col-md-12">
-          <div class="form-check mb-2">
-            <input class="form-check-input" type="checkbox" name="sin_doc" value="1" id="sinDoc"
-                   onchange="toggleNroDoc(this.checked)">
-            <label class="form-check-label small" for="sinDoc">Sin documento oficial (folio interno)</label>
-          </div>
-        </div>
         <div class="col-md-3">
           <label class="form-label">N° Factura / Doc</label>
           <input type="text" name="nro_doc" id="nroDoc" class="form-control form-control-sm" required>
@@ -432,6 +494,7 @@
         <form method="post" class="d-inline" id="formAgroSave">
           <input type="hidden" name="action" value="save_agro">
           <input type="hidden" name="modo" value="agro">
+          <input type="hidden" name="tipo_documento" class="tipo-doc-hidden" value="33">
           <div class="row g-2 mt-2">
             <div class="col-md-2"><input type="text" name="nro_doc" class="form-control form-control-sm" placeholder="N° Doc" required></div>
             <div class="col-md-3">
@@ -464,6 +527,7 @@
     </div>
   </div>
   {% endif %}
+  </div>
   {% endif %}
 
   {% elif sec_activa == 'caja' %}
@@ -616,6 +680,60 @@ document.querySelectorAll('input[name="modo_prod"]').forEach(function(r) {
     }
   });
 });
+
+function aplicarTipoDocumento(tipo) {
+  document.querySelectorAll('.tipo-doc-hidden').forEach(function (el) { el.value = tipo; });
+  const nota = document.getElementById('blkNota');
+  const normal = document.getElementById('blkIngresoNormal');
+  const esNota = tipo === '56' || tipo === '61' || tipo === 'ND' || tipo === 'NC';
+  if (nota) nota.classList.toggle('d-none', !esNota);
+  if (normal) normal.classList.toggle('d-none', esNota);
+  const tipoNota = document.getElementById('tipoNota');
+  if (tipoNota) tipoNota.value = tipo;
+  document.querySelectorAll('#blkIngresoNormal input[name="nro_doc"]').forEach(function (inp) {
+    if (tipo === 'INT') {
+      inp.value = '';
+      inp.readOnly = true;
+      inp.removeAttribute('required');
+      inp.placeholder = 'Se asigna INT-…';
+    } else if (!esNota) {
+      inp.readOnly = false;
+      inp.setAttribute('required', 'required');
+      if (inp.placeholder === 'Se asigna INT-…') inp.placeholder = 'N° Doc';
+    }
+  });
+  const ayuda = document.getElementById('notaAyuda');
+  if (ayuda) {
+    ayuda.textContent = (tipo === '61' || tipo === 'NC')
+      ? 'Resta del saldo de la factura elegida y no puede superarlo.'
+      : 'Queda ligada a la factura y se paga como otro documento. Si la factura ya está pagada, sigue cerrada.';
+  }
+  filtrarFacturasNota();
+}
+function filtrarFacturasNota() {
+  const tipo = document.getElementById('tipoDocumentoCompra');
+  const filtro = document.getElementById('notaProveedorFiltro');
+  const sel = document.getElementById('notaFactura');
+  if (!tipo || !sel) return;
+  const prov = filtro ? filtro.value : '';
+  const esNc = tipo.value === '61' || tipo.value === 'NC';
+  Array.from(sel.options).forEach(function (op, i) {
+    if (i === 0) return;
+    const mismo = !prov || op.getAttribute('data-proveedor') === prov;
+    const saldo = parseFloat(op.getAttribute('data-saldo') || '0');
+    const sirve = mismo && (!esNc || saldo > 0.01);
+    op.hidden = !sirve;
+    op.disabled = !sirve;
+  });
+  if (sel.selectedOptions.length && sel.selectedOptions[0].disabled) sel.value = '';
+}
+const tipoDoc = document.getElementById('tipoDocumentoCompra');
+if (tipoDoc) {
+  tipoDoc.addEventListener('change', function () { aplicarTipoDocumento(tipoDoc.value); });
+  const filtroNota = document.getElementById('notaProveedorFiltro');
+  if (filtroNota) filtroNota.addEventListener('change', filtrarFacturasNota);
+  aplicarTipoDocumento(tipoDoc.value);
+}
 
 function toggleCajaProveedor() {
   const sel = document.getElementById('cajaTipoMov');
