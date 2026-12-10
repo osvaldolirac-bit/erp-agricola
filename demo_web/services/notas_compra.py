@@ -1,32 +1,82 @@
-"""Tipo de documento de compras: factura, ND, NC, boleta e interno.
+"""Tipo de documento de compras con el código del SII.
 
-La nota de débito suma y la de crédito resta, y ambas quedan asignadas
+La 56 es la nota de débito y la 61 la de crédito. Ambas quedan asignadas
 a una factura ya registrada. No mueven stock ni petróleo.
 """
 from __future__ import annotations
 
 TIPOS_DOCUMENTO = (
     ("33", "Factura (33)"),
-    ("ND", "ND"),
-    ("NC", "NC"),
-    ("BOLETA", "Boleta"),
+    ("34", "Factura exenta (34)"),
+    ("39", "Boleta (39)"),
+    ("41", "Boleta exenta (41)"),
+    ("46", "Factura de compra (46)"),
+    ("52", "Guía de despacho (52)"),
+    ("56", "ND (56)"),
+    ("61", "NC (61)"),
     ("INT", "Documento interno"),
 )
 ETIQUETA_TIPO_DOCUMENTO = dict(TIPOS_DOCUMENTO)
-TIPOS_NOTA = ("ND", "NC")
+CODIGO_ND = "56"
+CODIGO_NC = "61"
+_ALIAS_TIPO = {
+    "33": "33",
+    "FACTURA": "33",
+    "FACTURA (33)": "33",
+    "FACTURA ELECTRONICA": "33",
+    "FACTURA ELECTRÓNICA": "33",
+    "34": "34",
+    "FACTURA EXENTA": "34",
+    "FACTURA EXENTA (34)": "34",
+    "39": "39",
+    "BOLETA": "39",
+    "BOLETA (39)": "39",
+    "41": "41",
+    "BOLETA EXENTA": "41",
+    "BOLETA EXENTA (41)": "41",
+    "46": "46",
+    "FACTURA DE COMPRA": "46",
+    "FACTURA DE COMPRA (46)": "46",
+    "52": "52",
+    "GUIA": "52",
+    "GUIA DE DESPACHO": "52",
+    "GUÍA DE DESPACHO": "52",
+    "GUÍA DE DESPACHO (52)": "52",
+    "56": "56",
+    "ND": "56",
+    "ND (56)": "56",
+    "NOTA DE DEBITO": "56",
+    "NOTA DE DÉBITO": "56",
+    "61": "61",
+    "NC": "61",
+    "NC (61)": "61",
+    "NOTA DE CREDITO": "61",
+    "NOTA DE CRÉDITO": "61",
+    "INT": "INT",
+    "DOCUMENTO INTERNO": "INT",
+}
 
 
 def etiqueta_tipo_documento(codigo: str | None) -> str:
-    return ETIQUETA_TIPO_DOCUMENTO.get((codigo or "33").strip(), "Factura (33)")
+    normal = normalizar_tipo_documento(codigo)
+    return ETIQUETA_TIPO_DOCUMENTO.get(normal, "Factura (33)")
 
 
 def normalizar_tipo_documento(valor: str | None) -> str:
     codigo = (valor or "33").strip().upper()
-    if codigo in ("FACTURA", "FACTURA (33)"):
-        return "33"
-    if codigo in ETIQUETA_TIPO_DOCUMENTO:
-        return codigo
-    return "33"
+    return _ALIAS_TIPO.get(codigo, "33")
+
+
+def es_nd(codigo: str | None) -> bool:
+    return normalizar_tipo_documento(codigo) == CODIGO_ND
+
+
+def es_nc(codigo: str | None) -> bool:
+    return normalizar_tipo_documento(codigo) == CODIGO_NC
+
+
+def es_nota(codigo: str | None) -> bool:
+    return es_nd(codigo) or es_nc(codigo)
 
 
 def ensure_tipo_documento(conn) -> None:
@@ -45,6 +95,7 @@ def ensure_tipo_documento(conn) -> None:
         conn.execute("ALTER TABLE facturas ADD COLUMN factura_origen_id INTEGER")
     conn.execute("CREATE TABLE IF NOT EXISTS schema_meta (clave TEXT PRIMARY KEY, valor TEXT)")
     if conn.execute("SELECT 1 FROM schema_meta WHERE clave='tipo_documento_v1'").fetchone():
+        _migrar_codigos_sii(conn)
         return
     conn.execute(
         """
@@ -65,6 +116,18 @@ def ensure_tipo_documento(conn) -> None:
     )
     conn.execute("INSERT INTO schema_meta (clave, valor) VALUES ('tipo_documento_v1', '1')")
     conn.commit()
+    _migrar_codigos_sii(conn)
+
+
+def _migrar_codigos_sii(conn) -> None:
+    """Pasa ND, NC y boleta a los códigos 56, 61 y 39. No toca montos."""
+    if conn.execute("SELECT 1 FROM schema_meta WHERE clave='tipo_documento_sii_v1'").fetchone():
+        return
+    conn.execute("UPDATE facturas SET tipo_documento='56' WHERE tipo_documento='ND'")
+    conn.execute("UPDATE facturas SET tipo_documento='61' WHERE tipo_documento='NC'")
+    conn.execute("UPDATE facturas SET tipo_documento='39' WHERE tipo_documento='BOLETA'")
+    conn.execute("INSERT INTO schema_meta (clave, valor) VALUES ('tipo_documento_sii_v1', '1')")
+    conn.commit()
 
 
 def suma_notas(conn, factura_id: int) -> float:
@@ -77,7 +140,7 @@ def suma_notas(conn, factura_id: int) -> float:
         SELECT COALESCE(SUM(monto_total), 0)
         FROM facturas
         WHERE factura_origen_id=?
-          AND tipo_documento='NC'
+          AND tipo_documento IN ('61', 'NC')
           AND IFNULL(nro_documento, '') NOT LIKE '%_P'
         """,
         (int(factura_id),),
@@ -99,7 +162,7 @@ def ajustar_montos_df(conn, df):
         return df
     df = df.copy()
     if "tipo_documento" in df.columns:
-        df = df[df["tipo_documento"].fillna("33") != "NC"].copy()
+        df = df[~df["tipo_documento"].fillna("33").isin(["61", "NC"])].copy()
     if df.empty:
         return df
     ids = [int(i) for i in df["id"].tolist()]
@@ -110,7 +173,7 @@ def ajustar_montos_df(conn, df):
             f"""
             SELECT factura_origen_id, COALESCE(SUM(monto_total), 0)
             FROM facturas
-            WHERE tipo_documento='NC'
+            WHERE tipo_documento IN ('61', 'NC')
               AND IFNULL(nro_documento, '') NOT LIKE '%_P'
               AND factura_origen_id IN ({marcas})
             GROUP BY factura_origen_id
@@ -127,7 +190,7 @@ def ajustar_montos_df(conn, df):
 
 def sql_excluir_notas(alias: str = "") -> str:
     col = f"{alias}.tipo_documento" if alias else "tipo_documento"
-    return f" AND COALESCE({col}, '33') <> 'NC'"
+    return f" AND COALESCE({col}, '33') NOT IN ('61', 'NC')"
 
 
 def listar_facturas_para_nota(conn) -> list[dict]:
@@ -153,7 +216,7 @@ def listar_facturas_para_nota(conn) -> list[dict]:
             """
             SELECT factura_origen_id, COALESCE(SUM(monto_total), 0)
             FROM facturas
-            WHERE tipo_documento='NC'
+            WHERE tipo_documento IN ('61', 'NC')
               AND IFNULL(nro_documento, '') NOT LIKE '%_P'
               AND factura_origen_id IS NOT NULL
             GROUP BY factura_origen_id

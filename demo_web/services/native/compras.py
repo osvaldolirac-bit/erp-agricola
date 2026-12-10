@@ -9,6 +9,9 @@ from demo_web.services.native._helpers import hoy_demo, parse_date
 from demo_web.services.notas_compra import (
     TIPOS_DOCUMENTO,
     ensure_tipo_documento,
+    es_nc,
+    es_nd,
+    es_nota,
     etiqueta_tipo_documento,
     imputar_nota_en_centros,
     listar_facturas_para_nota,
@@ -145,7 +148,7 @@ def _proveedores_options(conn) -> list[dict]:
 def _etiqueta_nota(tipo, origen_id, origenes: dict) -> str:
     codigo = str(tipo or "33")
     texto = etiqueta_tipo_documento(codigo)
-    if codigo in ("ND", "NC"):
+    if es_nota(codigo):
         nro = origenes.get(int(origen_id or 0), "")
         if nro:
             return f"{texto} · {nro}"
@@ -549,7 +552,7 @@ def _post_save_nota(demo, conn) -> dict:
     """ND suma y NC resta, siempre sobre una factura ya registrada."""
     ensure_tipo_documento(conn)
     tipo = _tipo_ingreso()
-    if tipo not in ("ND", "NC"):
+    if not es_nota(tipo):
         return {"ok": False, "msg": "Elija nota de débito o nota de crédito."}
     nro = (request.form.get("nro_doc") or "").strip()
     if not nro:
@@ -585,7 +588,7 @@ def _post_save_nota(demo, conn) -> dict:
     razon = str(origen[3] or "").strip() or (razones[0] if razones else "")
     tipo_gasto = str(origen[4] or "").strip() or "Sin clasificar"
     saldo = saldo_factura(conn, origen_id, origen[5], origen[6])
-    if tipo == "NC" and monto > saldo + 0.01:
+    if es_nc(tipo) and monto > saldo + 0.01:
         return {
             "ok": False,
             "msg": (
@@ -603,7 +606,7 @@ def _post_save_nota(demo, conn) -> dict:
     if repetida:
         return {"ok": False, "msg": "Ya existe un documento con ese número para este proveedor."}
     concepto = (request.form.get("concepto") or "").strip() or f"{tipo} factura {origen_nro}"
-    signo = -1 if tipo == "NC" else 1
+    signo = -1 if es_nc(tipo) else 1
     conn.execute("BEGIN IMMEDIATE")
     try:
         conn.execute(
@@ -615,7 +618,7 @@ def _post_save_nota(demo, conn) -> dict:
             """,
             (
                 nro, prov, fe, fv, signo * monto, "Gasto Operacional", concepto,
-                razon, tipo_gasto, "Pendiente" if tipo == "ND" else "Aplicada", tipo, origen_id,
+                razon, tipo_gasto, "Pendiente" if es_nd(tipo) else "Aplicada", tipo, origen_id,
             ),
         )
         imputar_nota_en_centros(
@@ -638,11 +641,11 @@ def _post_save_nota(demo, conn) -> dict:
     except Exception as exc:
         conn.rollback()
         return {"ok": False, "msg": f"No se pudo guardar la nota: {exc}"}
-    if tipo == "NC":
-        msg = f"NC {nro} restó {demo.f_peso(monto)} a la factura {origen_nro}."
+    if es_nc(tipo):
+        msg = f"NC (61) {nro} restó {demo.f_peso(monto)} a la factura {origen_nro}."
     else:
         msg = (
-            f"ND {nro} quedó ligada a la factura {origen_nro} "
+            f"ND (56) {nro} quedó ligada a la factura {origen_nro} "
             f"y por pagar aparte en tesorería ({demo.f_peso(monto)})."
         )
     demo.registrar_accion("COMPRA", msg)
@@ -653,7 +656,7 @@ def _post_save_agro(demo, conn) -> dict:
     from erp_inventario_ia import poblar_ingredientes_inventario
 
     ensure_tipo_documento(conn)
-    if _tipo_ingreso() in ("ND", "NC"):
+    if es_nota(_tipo_ingreso()):
         return _post_save_nota(demo, conn)
     tipo_doc = _tipo_ingreso()
     nro = (request.form.get("nro_doc") or "").strip()
@@ -703,7 +706,7 @@ def _post_save_agro(demo, conn) -> dict:
 
 def _post_save_gastos(demo, conn) -> dict:
     ensure_tipo_documento(conn)
-    if _tipo_ingreso() in ("ND", "NC"):
+    if es_nota(_tipo_ingreso()):
         return _post_save_nota(demo, conn)
     tipo_doc = _tipo_ingreso()
     prov = (request.form.get("proveedor") or "").strip()
@@ -754,7 +757,7 @@ def _post_save_gastos(demo, conn) -> dict:
 
 def _post_save_petroleo(demo, conn) -> dict:
     ensure_tipo_documento(conn)
-    if _tipo_ingreso() in ("ND", "NC"):
+    if es_nota(_tipo_ingreso()):
         return _post_save_nota(demo, conn)
     tipo_doc = _tipo_ingreso()
     prov = (request.form.get("proveedor") or "").strip()
@@ -944,9 +947,9 @@ def _post_corregir_factura(demo, conn) -> dict:
     tipo_actual = str(tipo_row[0] if tipo_row else "33")
     origen_nota = int(tipo_row[1] or 0) if tipo_row else 0
     tipo_nuevo = normalizar_tipo_documento(request.form.get("tipo_documento") or tipo_actual)
-    if tipo_actual in ("ND", "NC"):
+    if es_nota(tipo_actual):
         tipo_nuevo = tipo_actual
-    elif tipo_nuevo in ("ND", "NC"):
+    elif es_nota(tipo_nuevo):
         return {
             "ok": False,
             "msg": "Para una nota de crédito o débito use Ingreso y asígnela a una factura.",
@@ -962,8 +965,8 @@ def _post_corregir_factura(demo, conn) -> dict:
             "msg": f"El correlativo {folio_new} ya está usado en otra factura de esta razón social.",
         }
 
-    if tipo_actual in ("ND", "NC"):
-        firmado = -abs(nmonto) if tipo_actual == "NC" else abs(nmonto)
+    if es_nota(tipo_actual):
+        firmado = -abs(nmonto) if es_nc(tipo_actual) else abs(nmonto)
         conn.execute(
             "UPDATE facturas SET nro_documento=?, folio_interno=?, proveedor=?, fecha_compra=?, "
             "fecha_vencimiento=?, monto_total=?, concepto=?, razon_social=?, tipo_gasto=?, tipo_documento=? "
@@ -1049,11 +1052,11 @@ def _post_eliminar_factura(demo, conn) -> dict:
     doc, prov = str(fila[1] or ""), str(fila[2] or "")
     tipo_doc = str(fila[3] or "33")
     origen_id = int(fila[4] or 0)
-    if tipo_doc not in ("ND", "NC"):
+    if not es_nota(tipo_doc):
         hijas = conn.execute(
             """
             SELECT COUNT(*) FROM facturas
-            WHERE factura_origen_id=? AND tipo_documento IN ('ND', 'NC')
+            WHERE factura_origen_id=? AND tipo_documento IN ('56', '61', 'ND', 'NC')
               AND IFNULL(nro_documento, '') NOT LIKE '%_P'
             """,
             (fid,),
