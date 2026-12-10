@@ -68,13 +68,16 @@ def ensure_tipo_documento(conn) -> None:
 
 
 def suma_notas(conn, factura_id: int) -> float:
-    """ND en positivo y NC en negativo, ya guardadas sobre esa factura."""
+    """NC ya guardadas sobre esa factura, en negativo.
+
+    La ND no entra aquí: en tesorería es otro documento y no reabre la factura.
+    """
     row = conn.execute(
         """
         SELECT COALESCE(SUM(monto_total), 0)
         FROM facturas
         WHERE factura_origen_id=?
-          AND tipo_documento IN ('ND', 'NC')
+          AND tipo_documento='NC'
           AND IFNULL(nro_documento, '') NOT LIKE '%_P'
         """,
         (int(factura_id),),
@@ -91,12 +94,12 @@ def saldo_factura(conn, factura_id: int, monto_total, monto_pagado) -> float:
 
 
 def ajustar_montos_df(conn, df):
-    """Suma ND y resta NC al monto de cada factura. Quita las notas como deuda propia."""
+    """Resta las NC del monto de la factura. La ND queda como fila propia."""
     if df is None or getattr(df, "empty", True) or "id" not in getattr(df, "columns", []):
         return df
     df = df.copy()
     if "tipo_documento" in df.columns:
-        df = df[~df["tipo_documento"].fillna("33").isin(list(TIPOS_NOTA))].copy()
+        df = df[df["tipo_documento"].fillna("33") != "NC"].copy()
     if df.empty:
         return df
     ids = [int(i) for i in df["id"].tolist()]
@@ -107,7 +110,7 @@ def ajustar_montos_df(conn, df):
             f"""
             SELECT factura_origen_id, COALESCE(SUM(monto_total), 0)
             FROM facturas
-            WHERE tipo_documento IN ('ND', 'NC')
+            WHERE tipo_documento='NC'
               AND IFNULL(nro_documento, '') NOT LIKE '%_P'
               AND factura_origen_id IN ({marcas})
             GROUP BY factura_origen_id
@@ -124,7 +127,7 @@ def ajustar_montos_df(conn, df):
 
 def sql_excluir_notas(alias: str = "") -> str:
     col = f"{alias}.tipo_documento" if alias else "tipo_documento"
-    return f" AND COALESCE({col}, '33') NOT IN ('ND', 'NC')"
+    return f" AND COALESCE({col}, '33') <> 'NC'"
 
 
 def listar_facturas_para_nota(conn) -> list[dict]:
@@ -150,7 +153,7 @@ def listar_facturas_para_nota(conn) -> list[dict]:
             """
             SELECT factura_origen_id, COALESCE(SUM(monto_total), 0)
             FROM facturas
-            WHERE tipo_documento IN ('ND', 'NC')
+            WHERE tipo_documento='NC'
               AND IFNULL(nro_documento, '') NOT LIKE '%_P'
               AND factura_origen_id IS NOT NULL
             GROUP BY factura_origen_id
@@ -161,6 +164,10 @@ def listar_facturas_para_nota(conn) -> list[dict]:
     for fid, nro, prov, fecha, monto, pagado in rows:
         saldo = round(float(monto or 0) - float(pagado or 0) + ajustes.get(int(fid), 0.0), 2)
         fecha_txt = str(fecha or "")[:10]
+        if saldo <= 0.01:
+            situacion = "pagada"
+        else:
+            situacion = f"saldo {int(round(saldo)):,}".replace(",", ".")
         salida.append(
             {
                 "id": int(fid),
@@ -168,10 +175,7 @@ def listar_facturas_para_nota(conn) -> list[dict]:
                 "proveedor": str(prov or "").strip(),
                 "fecha": fecha_txt,
                 "saldo": saldo,
-                "label": (
-                    f"{str(nro or '').strip()} · {str(prov or '').strip()} · {fecha_txt} · "
-                    f"saldo {int(round(saldo)):,}"
-                ).replace(",", "."),
+                "label": f"{str(nro or '').strip()} · {str(prov or '').strip()} · {fecha_txt} · {situacion}",
             }
         )
     return salida
@@ -243,9 +247,8 @@ def refrescar_estado_por_notas(conn, factura_id: int) -> None:
     ).fetchone()
     if not row:
         return
+    # Solo la NC mueve el estado. Una ND no reabre una factura ya pagada.
     saldo = saldo_factura(conn, int(factura_id), row[0], row[1])
     estado = str(row[2] or "")
-    if saldo > 0.01 and estado == "Pagado":
-        conn.execute("UPDATE facturas SET estado='Pendiente' WHERE id=?", (int(factura_id),))
-    elif saldo <= 0.01 and estado == "Pendiente":
+    if saldo <= 0.01 and estado == "Pendiente":
         conn.execute("UPDATE facturas SET estado='Pagado' WHERE id=?", (int(factura_id),))

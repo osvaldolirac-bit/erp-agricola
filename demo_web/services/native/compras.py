@@ -615,7 +615,7 @@ def _post_save_nota(demo, conn) -> dict:
             """,
             (
                 nro, prov, fe, fv, signo * monto, "Gasto Operacional", concepto,
-                razon, tipo_gasto, "Aplicada", tipo, origen_id,
+                razon, tipo_gasto, "Pendiente" if tipo == "ND" else "Aplicada", tipo, origen_id,
             ),
         )
         imputar_nota_en_centros(
@@ -638,12 +638,15 @@ def _post_save_nota(demo, conn) -> dict:
     except Exception as exc:
         conn.rollback()
         return {"ok": False, "msg": f"No se pudo guardar la nota: {exc}"}
-    verbo = "restó" if tipo == "NC" else "sumó"
-    demo.registrar_accion("COMPRA", f"{tipo} {nro} {verbo} a factura {origen_nro}")
-    return {
-        "ok": True,
-        "msg": f"{etiqueta_tipo_documento(tipo)} {nro} {verbo} {demo.f_peso(monto)} a la factura {origen_nro}.",
-    }
+    if tipo == "NC":
+        msg = f"NC {nro} restó {demo.f_peso(monto)} a la factura {origen_nro}."
+    else:
+        msg = (
+            f"ND {nro} quedó ligada a la factura {origen_nro} "
+            f"y por pagar aparte en tesorería ({demo.f_peso(monto)})."
+        )
+    demo.registrar_accion("COMPRA", msg)
+    return {"ok": True, "msg": msg}
 
 
 def _post_save_agro(demo, conn) -> dict:

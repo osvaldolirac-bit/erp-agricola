@@ -230,7 +230,7 @@
       <option value="{{ codigo }}">{{ nombre }}</option>
       {% endfor %}
     </select>
-    <div class="form-text">Documento interno no lleva correlativo. ND suma y NC resta de una factura ya registrada.</div>
+    <div class="form-text">Documento interno no lleva correlativo. La ND se paga aparte en tesorería. La NC resta de la factura.</div>
   </div>
   <div id="blkNota" class="panel-card mb-3 d-none">
     <h2 class="h6">Nota sobre una factura</h2>
@@ -706,7 +706,7 @@ function aplicarTipoDocumento(tipo) {
   if (ayuda) {
     ayuda.textContent = tipo === 'NC'
       ? 'Resta del saldo de la factura elegida y no puede superarlo.'
-      : 'Suma al saldo de la factura elegida.';
+      : 'Queda ligada a la factura y se paga como otro documento. Si la factura ya está pagada, sigue cerrada.';
   }
   filtrarFacturasNota();
 }
