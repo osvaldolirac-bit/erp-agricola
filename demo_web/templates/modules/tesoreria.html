@@ -115,17 +115,47 @@
       <input type="hidden" name="sec" value="deuda">
       <input type="hidden" name="action" value="pagar_documentos">
       <input type="hidden" name="proveedor" value="{{ proveedor_sel }}">
-      <div class="mb-3">
-        {% for row in deuda_rows %}
-        <div class="form-check">
-          <input class="form-check-input" type="checkbox" name="doc_ids" value="{{ row.id }}" id="pay-{{ row.id }}">
-          <label class="form-check-label" for="pay-{{ row.id }}">
-            {{ row.nro_documento }} — saldo {{ row.saldo }}
-            {% if row.monto_pagado_raw > 0.01 %} · abonado {{ row.monto_pagado }}{% endif %}
-            — vence {{ row.fecha_vencimiento }}
-          </label>
+      <div class="border border-success rounded px-3 py-2 mb-3 bg-white position-sticky" id="pago-seleccion" style="top: 0.5rem; z-index: 3;" role="status" aria-live="polite">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+          <span id="pago-seleccion-n">Ningún documento seleccionado</span>
+          <span>A transferir: <strong id="pago-seleccion-total">$0</strong></span>
         </div>
-        {% endfor %}
+      </div>
+      <div class="pago-docs-scroll mb-3">
+        <table class="table table-sm table-hover align-middle mb-0" id="tbl-pago-docs">
+          <thead>
+            <tr>
+              <th class="text-center pago-docs-check">
+                <input class="form-check-input" type="checkbox" id="pay-todos" aria-label="Seleccionar todos los documentos">
+              </th>
+              <th>N° documento</th>
+              {% if deuda_rows[0].tipo_doc is defined %}
+              <th>Tipo doc</th>
+              {% endif %}
+              <th>Vencimiento</th>
+              <th class="text-end">Monto doc.</th>
+              <th class="text-end">Abonado</th>
+              <th class="text-end">Saldo</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in deuda_rows %}
+            <tr>
+              <td class="text-center pago-docs-check">
+                <input class="form-check-input" type="checkbox" name="doc_ids" value="{{ row.id }}" id="pay-{{ row.id }}" data-saldo="{{ '%0.2f'|format(row.saldo_raw) }}" aria-label="Seleccionar {{ row.nro_documento }}">
+              </td>
+              <td class="fw-semibold text-nowrap">{{ row.nro_documento }}</td>
+              {% if row.tipo_doc is defined %}
+              <td class="text-nowrap">{{ row.tipo_doc }}</td>
+              {% endif %}
+              <td class="text-nowrap">{{ row.fecha_vencimiento }}</td>
+              <td class="text-end text-nowrap">{{ row.monto_total }}</td>
+              <td class="text-end text-nowrap">{{ row.monto_pagado }}</td>
+              <td class="text-end text-nowrap fw-semibold">{{ row.saldo }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
       </div>
       <div class="row g-2 align-items-end">
         <div class="col-md-2">
@@ -307,6 +337,20 @@
 </div>
 {% endblock %}
 {% block scripts %}
+<style>
+  .pago-docs-scroll { max-height: 28rem; overflow: auto; border: 1px solid #dee2e6; border-radius: .375rem; }
+  #tbl-pago-docs { margin-bottom: 0; }
+  #tbl-pago-docs thead th {
+    position: sticky; top: 0; z-index: 2; background: #f4f7f5;
+    box-shadow: inset 0 -1px 0 #dee2e6; white-space: nowrap;
+  }
+  #tbl-pago-docs th, #tbl-pago-docs td { border-bottom: 1px solid #e6ebe8; vertical-align: middle; }
+  #tbl-pago-docs .pago-docs-check { width: 2.75rem; }
+  #tbl-pago-docs .form-check-input { width: 1.15rem; height: 1.15rem; margin: 0; float: none; }
+  #tbl-pago-docs tbody tr { cursor: pointer; }
+  #tbl-pago-docs tbody td { font-variant-numeric: tabular-nums; }
+  #tbl-pago-docs tbody tr.sel td { background: #e7f6ec; }
+</style>
 <script>
   $(function () {
     $('.demo-datatable').each(function () {
@@ -329,6 +373,61 @@
     }
     $('#abono-doc').on('change', syncAbonoMax);
     syncAbonoMax();
+
+    function pesoSeleccion(n) {
+      var v = Math.round(Number(n) || 0);
+      var neg = v < 0;
+      var txt = String(Math.abs(v)).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+      return (neg ? '-$' : '$') + txt;
+    }
+    function cajasPago() {
+      return document.querySelectorAll('#tbl-pago-docs input[name="doc_ids"]');
+    }
+    function sumarSeleccionPago() {
+      var total = 0;
+      var n = 0;
+      var list = Array.prototype.slice.call(cajasPago());
+      list.forEach(function (c) {
+        var tr = c.closest('tr');
+        if (tr) tr.classList.toggle('sel', c.checked);
+        if (!c.checked) return;
+        n += 1;
+        total += parseFloat(c.getAttribute('data-saldo') || '0') || 0;
+      });
+      var elN = document.getElementById('pago-seleccion-n');
+      var elT = document.getElementById('pago-seleccion-total');
+      if (elN) {
+        elN.textContent = n === 0
+          ? 'Ningún documento seleccionado'
+          : (n === 1 ? '1 documento seleccionado' : n + ' documentos seleccionados');
+      }
+      if (elT) elT.textContent = pesoSeleccion(total);
+      var todos = document.getElementById('pay-todos');
+      if (todos && list.length) {
+        todos.checked = n > 0 && n === list.length;
+        todos.indeterminate = n > 0 && n < list.length;
+      }
+    }
+    var todosPago = document.getElementById('pay-todos');
+    if (todosPago) {
+      todosPago.addEventListener('change', function () {
+        cajasPago().forEach(function (c) { c.checked = todosPago.checked; });
+        sumarSeleccionPago();
+      });
+    }
+    document.querySelectorAll('#tbl-pago-docs tbody tr').forEach(function (tr) {
+      tr.addEventListener('click', function (ev) {
+        if (ev.target.closest('input, a, button, label')) return;
+        var c = tr.querySelector('input[name="doc_ids"]');
+        if (!c) return;
+        c.checked = !c.checked;
+        sumarSeleccionPago();
+      });
+    });
+    cajasPago().forEach(function (c) {
+      c.addEventListener('change', sumarSeleccionPago);
+    });
+    sumarSeleccionPago();
 
     var metodosConBanco = { 'Transferencia': true, 'Cheque': true, 'Tarjeta bancaria': true };
     function syncBancoPorMetodo(metodoSelect) {
