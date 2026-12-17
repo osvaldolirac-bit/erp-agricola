@@ -3,12 +3,13 @@ from __future__ import annotations
 import os
 from datetime import timedelta
 from pathlib import Path
+from urllib.parse import urlencode
 
 import pandas as pd
-from flask import flash, jsonify, render_template, request, session, url_for
+from flask import flash, jsonify, redirect, render_template, request, session, url_for
 
 from demo_web.services.demo_loader import bind_user_session, get_demo_module
-from demo_web.services.module_runner import pdf_download_url, redirect_module, store_pdf
+from demo_web.services.module_runner import pdf_download_url, store_pdf
 from demo_web.services.native._helpers import hoy_demo, parse_date
 
 SECCIONES_BASE = [
@@ -171,8 +172,20 @@ def _check_master(demo, clave: str) -> bool:
     return (clave or "").strip() == demo.CLAVE_MAESTRA
 
 
-def _redirect_lc(sec: str, **extra) -> redirect_module:
-    return redirect_module("libro_campo", sec=sec, **extra)
+def _redirect_lc(sec: str, **extra):
+    """Vuelve al libro sin reponer la cabecera vieja que venía en la URL.
+
+    Agregar un producto envía el formulario a la misma dirección. Esa
+    dirección todavía trae fecha, cuartel y agua de un paso anterior.
+    Si el regreso las copia, el ingreso pisa lo recién escrito y al
+    guardar faltan datos o queda otro cuartel.
+    """
+    params = {"sec": sec}
+    for key, value in extra.items():
+        if key == "sec" or value is None:
+            continue
+        params[key] = str(value)
+    return redirect(url_for("modules.libro_campo") + "?" + urlencode(params))
 
 
 def _pop_alertas() -> dict:
