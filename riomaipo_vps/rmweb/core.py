@@ -1428,39 +1428,65 @@ def resumen_vista360(abonos, cots) -> dict:
     }
 
 
+def _pdf_sector(pdf, cx, cy, radio, pct):
+    """Porción sólida desde las 12, en sentido horario. Un solo relleno, sin rayas."""
+    span = 360.0 * max(0.0, min(100.0, float(pct))) / 100.0
+    if span <= 0:
+        return
+    k = pdf.k
+    page_h = pdf.h
+
+    def _pt(vx, vy):
+        return vx * k, (page_h - vy) * k
+
+    def _punto(ang):
+        rad = math.radians(ang)
+        return cx + radio * math.sin(rad), cy - radio * math.cos(rad)
+
+    n = max(1, int(math.ceil(span / 90.0)))
+    xc, yc = _pt(cx, cy)
+    x0, y0 = _pt(*_punto(0))
+    cmds = [f"{xc:.2f} {yc:.2f} m {x0:.2f} {y0:.2f} l"]
+    for i in range(n):
+        a1 = span * i / n
+        a2 = span * (i + 1) / n
+        delta = math.radians(a2 - a1)
+        kappa = (4.0 / 3.0) * math.tan(delta / 4.0)
+        p1 = _punto(a1)
+        p2 = _punto(a2)
+        t1 = (math.cos(math.radians(a1)), math.sin(math.radians(a1)))
+        t2 = (math.cos(math.radians(a2)), math.sin(math.radians(a2)))
+        c1 = _pt(p1[0] + radio * kappa * t1[0], p1[1] + radio * kappa * t1[1])
+        c2 = _pt(p2[0] - radio * kappa * t2[0], p2[1] - radio * kappa * t2[1])
+        end = _pt(*p2)
+        cmds.append(
+            f"{c1[0]:.2f} {c1[1]:.2f} {c2[0]:.2f} {c2[1]:.2f} {end[0]:.2f} {end[1]:.2f} c"
+        )
+    cmds.append("h f")
+    pdf._out(" ".join(cmds))
+
+
 def _pdf_anillo(pdf, x, y, d, pct, color):
-    """Dona en el PDF. El arco parte arriba y avanza en el sentido del reloj."""
+    """Dona lisa, como en la pantalla. El arco parte arriba y sigue el reloj."""
     r = d / 2.0
     cx = x + r
     cy = y + r
+    shown = max(0.0, min(100.0, float(pct or 0)))
     pdf.set_fill_color(230, 232, 236)
     pdf.ellipse(x, y, d, d, "F")
-    shown = max(0.0, min(100.0, float(pct or 0)))
-    if shown > 0:
+    if shown >= 99.5:
         pdf.set_fill_color(*color)
-        span = 360.0 * shown / 100.0
-        steps = max(1, int(math.ceil(span / 3.0)))
-        k = pdf.k
-        page_h = pdf.h
-
-        def _pt(vx, vy):
-            return vx * k, (page_h - vy) * k
-
-        xc, yc = _pt(cx, cy)
-        for i in range(steps):
-            a1 = span * i / steps
-            a2 = span * (i + 1) / steps
-            rad = r + 0.15
-            x1, y1 = _pt(cx + rad * math.sin(math.radians(a1)), cy - rad * math.cos(math.radians(a1)))
-            x2, y2 = _pt(cx + rad * math.sin(math.radians(a2)), cy - rad * math.cos(math.radians(a2)))
-            pdf._out(f"{xc:.2f} {yc:.2f} m {x1:.2f} {y1:.2f} l {x2:.2f} {y2:.2f} l h f")
-    hole = d * 0.62
+        pdf.ellipse(x, y, d, d, "F")
+    elif shown > 0:
+        pdf.set_fill_color(*color)
+        _pdf_sector(pdf, cx, cy, r + 0.25, shown)
+    hole = d * 0.68
     pdf.set_fill_color(255, 255, 255)
     pdf.ellipse(cx - hole / 2.0, cy - hole / 2.0, hole, hole, "F")
     pdf.set_text_color(26, 43, 60)
-    pdf.set_font("Helvetica", "B", 7)
-    pdf.set_xy(x, cy - 2.1)
-    pdf.cell(d, 4.2, _pdf_txt(f"{int(round(float(pct or 0)))}%"), align="C")
+    pdf.set_font("Helvetica", "B", 8)
+    pdf.set_xy(x, cy - 2.2)
+    pdf.cell(d, 4.4, _pdf_txt(f"{int(round(float(pct or 0)))}%"), align="C")
 
 
 def _pdf_donas_vista360(pdf, y, resumen):
@@ -1468,7 +1494,7 @@ def _pdf_donas_vista360(pdf, y, resumen):
     donas = (
         (
             "Pago",
-            "cotizaciones activas",
+            "de cotizaciones activas",
             resumen["pct_pago"],
             (31, 122, 77),
             f"$ {fmt_clp_plain(resumen['sum_abonos'])}",
@@ -1491,7 +1517,7 @@ def _pdf_donas_vista360(pdf, y, resumen):
             f"$ {fmt_clp_plain(resumen['sum_rec'])}",
         ),
     )
-    d = 18.0
+    d = 20.0
     for i, (titulo, sub, pct, color, linea, monto) in enumerate(donas):
         x = 12.0 + i * 64.0
         _pdf_anillo(pdf, x, y, d, pct, color)
