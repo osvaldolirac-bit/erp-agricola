@@ -287,6 +287,24 @@ def _siguiente_n_orden(conn, sector: str) -> str:
     return str(int(res) + 1 if res is not None else 1)
 
 
+def _se_puede_aplicar(demo, conn, prod: str) -> bool:
+    """El libro exige PPPL solo a las familias que bodega también exige.
+
+    Un fertilizante como Zintrac no se puede marcar en bodega porque
+    el sistema dice que no requiere PPPL; entonces aquí sí se puede anotar.
+    """
+    if not (prod or "").strip():
+        return False
+    if demo.producto_pppl_aprobado(conn, prod):
+        return True
+    row = conn.execute(
+        "SELECT familia FROM inventario WHERE UPPER(TRIM(producto))=UPPER(TRIM(?))",
+        (prod.strip(),),
+    ).fetchone()
+    requiere = getattr(demo, "requiere_autorizacion_pppl", None)
+    return bool(requiere) and not requiere(row[0] if row else "")
+
+
 def _ingreso(demo, conn) -> dict:
     siguiente = _siguiente_n_aplicacion(conn)
     car = session.get(CAR_KEY, [])
@@ -336,7 +354,7 @@ def _ingreso(demo, conn) -> dict:
         "stock_info": stock_info,
         "ing_def": ing_def,
         "phi_def": phi_def,
-        "pppl_ok": demo.producto_pppl_aprobado(conn, prod_sel) if prod_sel else False,
+        "pppl_ok": _se_puede_aplicar(demo, conn, prod_sel),
         "unidades_dosis": UNIDADES_DOSIS,
         "maquinaria_opts": _opciones_maquinaria(conn, TIPOS_MAQUINARIA_APLICACION),
         "tractor_opts": _opciones_maquinaria(conn, TIPOS_MAQUINARIA_TRACTOR, permitir_vacio=True),
@@ -595,7 +613,7 @@ def _post_agregar_producto(demo, conn) -> dict:
     prod = (request.form.get("producto") or "").strip()
     if not prod:
         return {"ok": False, "msg": "Seleccione un producto con stock en bodega."}
-    if not demo.producto_pppl_aprobado(conn, prod):
+    if not _se_puede_aplicar(demo, conn, prod):
         return {"ok": False, "msg": "Producto no autorizado en PPPL. Regístrelo en GlobalGAP o Bodega."}
     try:
         dos_base = float(request.form.get("dosis") or 0)
