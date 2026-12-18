@@ -596,20 +596,84 @@ def _fila_cliente(nombre: str, n: int, neto: float, utilidad: float) -> dict:
     }
 
 
-def resumen_utilidad_cotizaciones(db, anio: int) -> dict:
-    """Utilidad de cotizaciones según la versión vigente y el pago del cliente.
+def _gastos_cuenta_obra(db) -> tuple[dict[int, float], dict[int, float]]:
+    """Compras más bodega, y mano de obra pagada, por cotización.
 
+    Es la misma base de la etiqueta Utilidad en la cuenta de obra:
+    valor neto menos esos gastos.
+    """
+    nombres = {
+        r["name"]
+        for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")
+    }
+    compras: dict[int, float] = {}
+    mo: dict[int, float] = {}
+    if "centros_costo" in nombres:
+        cc_de: dict[int, int] = {}
+        visto: set[int] = set()
+        for r in db.execute(
+            """
+            SELECT id, cotizacion_id FROM centros_costo
+            WHERE cotizacion_id IS NOT NULL
+            ORDER BY id
+            """
+        ):
+            cot_id = int(r["cotizacion_id"])
+            if cot_id in visto:
+                continue
+            visto.add(cot_id)
+            cc_de[int(r["id"])] = cot_id
+        if cc_de and "factura_compra_cc" in nombres and "facturas_compra" in nombres:
+            for r in db.execute(
+                """
+                SELECT i.centro_costo_id AS cc, COALESCE(SUM(i.monto), 0) AS m
+                FROM factura_compra_cc i
+                JOIN facturas_compra f ON f.id = i.factura_id
+                GROUP BY i.centro_costo_id
+                """
+            ):
+                cot_id = cc_de.get(int(r["cc"] or 0))
+                if cot_id:
+                    compras[cot_id] = compras.get(cot_id, 0.0) + float(r["m"] or 0)
+        if cc_de and "inventario_movimientos" in nombres:
+            for r in db.execute(
+                """
+                SELECT centro_costo_id AS cc,
+                       COALESCE(SUM(ROUND(cantidad * COALESCE(costo_unitario, 0), 2)), 0) AS m
+                FROM inventario_movimientos
+                WHERE tipo='salida'
+                GROUP BY centro_costo_id
+                """
+            ):
+                cot_id = cc_de.get(int(r["cc"] or 0))
+                if cot_id:
+                    compras[cot_id] = compras.get(cot_id, 0.0) + float(r["m"] or 0)
+    if "cuentas_mo" in nombres:
+        for r in db.execute(
+            "SELECT cotizacion_id, COALESCE(abonado, 0) AS a FROM cuentas_mo"
+        ):
+            if r["cotizacion_id"]:
+                mo[int(r["cotizacion_id"])] = float(r["a"] or 0)
+    return compras, mo
+
+
+def resumen_utilidad_cotizaciones(db, anio: int) -> dict:
+    """Utilidad real de la cuenta de obra, según la versión vigente.
+
+    La utilidad es el valor neto menos compras, salidas de bodega y mano de
+    obra pagada, la misma cifra de la etiqueta en la cotización.
     Acumulada: la cuenta por cobrar de esa cotización está en cero.
     En curso: está enviada o aceptada y el cliente todavía no pagó todo.
-    Rechazadas y borradores no entran.
+    Rechazadas y borradores no entran. En una enviada todavía no hay gastos.
     """
     anio = int(anio)
+    compras_obra, mo_obra = _gastos_cuenta_obra(db)
     rows = db.execute(
         """
         SELECT cot.id, cot.folio, cot.fecha, cot.estado,
                COALESCE(cl.razon_social, 'Sin cliente') AS cliente,
-               COALESCE(cot.utilidad_monto, 0) AS utilidad,
                COALESCE(cot.valor_neto, 0) AS neto,
+               COALESCE(cot.total, 0) AS total,
                COALESCE(SUM(cu.saldo), 0) AS saldo,
                COALESCE(SUM(cu.monto), 0) AS cobrado,
                COUNT(cu.id) AS ncu
@@ -630,12 +694,18 @@ def resumen_utilidad_cotizaciones(db, anio: int) -> dict:
         fecha = str(raw["fecha"] or "")
         year = int(fecha[:4]) if len(fecha) >= 4 and fecha[:4].isdigit() else 0
         month = int(fecha[5:7]) if len(fecha) >= 7 and fecha[5:7].isdigit() else 0
+        neto = float(raw["neto"] or 0)
+        if neto <= 0:
+            neto = float(raw["total"] or 0)
+        cot_id = int(raw["id"])
+        compras = round(compras_obra.get(cot_id, 0.0), 2) if estado == "aprobada" else 0.0
+        mo_pagada = round(mo_obra.get(cot_id, 0.0), 2)
         item = {
             "folio": raw["folio"] or "",
             "cliente": raw["cliente"] or "Sin cliente",
             "estado": estado,
-            "utilidad": float(raw["utilidad"] or 0),
-            "neto": float(raw["neto"] or 0),
+            "utilidad": round(neto - compras - mo_pagada, 2),
+            "neto": neto,
             "saldo": float(raw["saldo"] or 0),
             "ncu": int(raw["ncu"] or 0),
             "year": year,

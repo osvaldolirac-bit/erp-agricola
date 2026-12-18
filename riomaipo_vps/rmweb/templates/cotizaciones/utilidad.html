@@ -22,7 +22,7 @@
 <div class="page-head">
   <div>
     <h1>Utilidad de cotizaciones</h1>
-    <p>Acumulado de la última versión, solo cuando el cliente ya pagó toda la cuenta. Lo que sigue con saldo queda en curso.</p>
+    <p>Utilidad de la cuenta de obra: valor neto menos compras, salidas de bodega y mano de obra pagada. Entra al acumulado cuando el cliente ya pagó toda la cuenta. Lo que sigue con saldo queda en curso.</p>
   </div>
   <form method="get" class="d-flex align-items-end gap-2">
     <div>
@@ -52,7 +52,7 @@
       </div>
       <div>
         <h3>Por mes</h3>
-        <div class="util-sub">Utilidad ya cobrada en {{ anio }}</div>
+        <div class="util-sub">Cuenta de obra de lo ya pagado en {{ anio }}</div>
         {% if resumen.meses %}
         <ul class="util-leyenda">
           {% for m in resumen.meses %}
@@ -144,7 +144,7 @@
 
 <div class="panel">
   <h2 class="h5 fw-bold">Clientes con cotizaciones pagadas en {{ anio }}</h2>
-  <p class="util-sub">El porcentaje es la utilidad del cliente dividida por su valor neto pagado, no un promedio de cada cotización.</p>
+  <p class="util-sub">El porcentaje es la utilidad de la cuenta de obra dividida por el valor neto pagado.</p>
   <div class="table-responsive">
     <table class="table table-sm align-middle">
       <thead><tr><th>Cliente</th><th class="text-end">Cotizaciones</th><th class="text-end">Neto</th><th class="text-end">Utilidad</th><th class="text-end">%</th></tr></thead>
@@ -167,7 +167,7 @@
 
 <div class="panel">
   <h2 class="h5 fw-bold">Utilidad en curso {{ anio }}</h2>
-  <p class="util-sub">Aceptadas o enviadas que el cliente todavía no pagó por completo. No entran en las donas.</p>
+  <p class="util-sub">Aceptadas o enviadas que el cliente todavía no pagó por completo. La cifra es la de la cuenta de obra y no entra en las donas.</p>
   <div class="table-responsive">
     <table class="table table-sm align-middle">
       <thead><tr><th>Cotización</th><th>Cliente</th><th>Estado</th><th class="text-end">Saldo</th><th class="text-end">Utilidad</th></tr></thead>
