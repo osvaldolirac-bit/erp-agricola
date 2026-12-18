@@ -553,6 +553,277 @@ def calc_cotizacion_totales(subtotal: float, gg_pct: float, utilidad_pct: float,
     }
 
 
+_MESES_UTIL = (
+    "Ene", "Feb", "Mar", "Abr", "May", "Jun",
+    "Jul", "Ago", "Sep", "Oct", "Nov", "Dic",
+)
+_COLORES_UTIL = (
+    "#1f7a4d", "#163a5f", "#0f8fa8", "#b45309", "#7c3aed", "#b42318",
+    "#0f766e", "#be185d", "#365314", "#1d4ed8", "#a16207", "#334155",
+)
+
+
+def _pct_util(utilidad: float, neto: float) -> float:
+    if not neto:
+        return 0.0
+    return round(100.0 * float(utilidad) / float(neto), 1)
+
+
+def _conic_util(partes: list[dict]) -> str:
+    total = sum(float(p["valor"] or 0) for p in partes)
+    if total <= 0:
+        return "#e6e8ec"
+    acc = 0.0
+    tramos = []
+    for p in partes:
+        ancho = 100.0 * float(p["valor"] or 0) / total
+        if ancho <= 0:
+            continue
+        tramos.append(f"{p['color']} {acc:.2f}% {acc + ancho:.2f}%")
+        acc += ancho
+    if not tramos:
+        return "#e6e8ec"
+    return "conic-gradient(" + ", ".join(tramos) + ")"
+
+
+def _fila_cliente(nombre: str, n: int, neto: float, utilidad: float) -> dict:
+    return {
+        "cliente": nombre,
+        "n": n,
+        "neto": neto,
+        "utilidad": utilidad,
+        "pct": _pct_util(utilidad, neto),
+    }
+
+
+def _gastos_cuenta_obra(db) -> tuple[dict[int, float], dict[int, float]]:
+    """Compras más bodega, y mano de obra pagada, por cotización.
+
+    Es la misma base de la etiqueta Utilidad en la cuenta de obra:
+    valor neto menos esos gastos.
+    """
+    nombres = {
+        r["name"]
+        for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")
+    }
+    compras: dict[int, float] = {}
+    mo: dict[int, float] = {}
+    if "centros_costo" in nombres:
+        cc_de: dict[int, int] = {}
+        visto: set[int] = set()
+        for r in db.execute(
+            """
+            SELECT id, cotizacion_id FROM centros_costo
+            WHERE cotizacion_id IS NOT NULL
+            ORDER BY id
+            """
+        ):
+            cot_id = int(r["cotizacion_id"])
+            if cot_id in visto:
+                continue
+            visto.add(cot_id)
+            cc_de[int(r["id"])] = cot_id
+        if cc_de and "factura_compra_cc" in nombres and "facturas_compra" in nombres:
+            for r in db.execute(
+                """
+                SELECT i.centro_costo_id AS cc, COALESCE(SUM(i.monto), 0) AS m
+                FROM factura_compra_cc i
+                JOIN facturas_compra f ON f.id = i.factura_id
+                GROUP BY i.centro_costo_id
+                """
+            ):
+                cot_id = cc_de.get(int(r["cc"] or 0))
+                if cot_id:
+                    compras[cot_id] = compras.get(cot_id, 0.0) + float(r["m"] or 0)
+        if cc_de and "inventario_movimientos" in nombres:
+            for r in db.execute(
+                """
+                SELECT centro_costo_id AS cc,
+                       COALESCE(SUM(ROUND(cantidad * COALESCE(costo_unitario, 0), 2)), 0) AS m
+                FROM inventario_movimientos
+                WHERE tipo='salida'
+                GROUP BY centro_costo_id
+                """
+            ):
+                cot_id = cc_de.get(int(r["cc"] or 0))
+                if cot_id:
+                    compras[cot_id] = compras.get(cot_id, 0.0) + float(r["m"] or 0)
+    if "cuentas_mo" in nombres:
+        for r in db.execute(
+            "SELECT cotizacion_id, COALESCE(abonado, 0) AS a FROM cuentas_mo"
+        ):
+            if r["cotizacion_id"]:
+                mo[int(r["cotizacion_id"])] = float(r["a"] or 0)
+    return compras, mo
+
+
+def resumen_utilidad_cotizaciones(db, anio: int) -> dict:
+    """Utilidad real de la cuenta de obra, según la versión vigente.
+
+    La utilidad es el valor neto menos compras, salidas de bodega y mano de
+    obra pagada, la misma cifra de la etiqueta en la cotización.
+    Acumulada: la cuenta por cobrar de esa cotización está en cero.
+    En curso: está enviada o aceptada y el cliente todavía no pagó todo.
+    Rechazadas y borradores no entran. En una enviada todavía no hay gastos.
+    """
+    anio = int(anio)
+    compras_obra, mo_obra = _gastos_cuenta_obra(db)
+    rows = db.execute(
+        """
+        SELECT cot.id, cot.folio, cot.fecha, cot.estado,
+               COALESCE(cl.razon_social, 'Sin cliente') AS cliente,
+               COALESCE(cot.valor_neto, 0) AS neto,
+               COALESCE(cot.total, 0) AS total,
+               COALESCE(SUM(cu.saldo), 0) AS saldo,
+               COALESCE(SUM(cu.monto), 0) AS cobrado,
+               COUNT(cu.id) AS ncu
+        FROM cotizaciones cot
+        LEFT JOIN clientes cl ON cl.id = cot.cliente_id
+        LEFT JOIN cuentas cu ON cu.cotizacion_id = cot.id
+        GROUP BY cot.id
+        """
+    ).fetchall()
+
+    pagadas = []
+    curso = []
+    anios = {hoy_chile().year}
+    for raw in rows:
+        estado = str(raw["estado"] or "").strip().lower()
+        if estado in ("rechazada", "borrador", ""):
+            continue
+        fecha = str(raw["fecha"] or "")
+        year = int(fecha[:4]) if len(fecha) >= 4 and fecha[:4].isdigit() else 0
+        month = int(fecha[5:7]) if len(fecha) >= 7 and fecha[5:7].isdigit() else 0
+        neto = float(raw["neto"] or 0)
+        if neto <= 0:
+            neto = float(raw["total"] or 0)
+        cot_id = int(raw["id"])
+        compras = round(compras_obra.get(cot_id, 0.0), 2) if estado == "aprobada" else 0.0
+        mo_pagada = round(mo_obra.get(cot_id, 0.0), 2)
+        item = {
+            "folio": raw["folio"] or "",
+            "cliente": raw["cliente"] or "Sin cliente",
+            "estado": estado,
+            "utilidad": round(neto - compras - mo_pagada, 2),
+            "neto": neto,
+            "saldo": float(raw["saldo"] or 0),
+            "ncu": int(raw["ncu"] or 0),
+            "year": year,
+            "month": month,
+        }
+        pagada = int(raw["ncu"] or 0) > 0 and float(raw["cobrado"] or 0) > 0 and float(raw["saldo"] or 0) <= 0.5
+        if year:
+            anios.add(year)
+        if pagada:
+            pagadas.append(item)
+        else:
+            curso.append(item)
+
+    def _suma(items):
+        utilidad = sum(i["utilidad"] for i in items)
+        neto = sum(i["neto"] for i in items)
+        return {
+            "n": len(items),
+            "utilidad": utilidad,
+            "neto": neto,
+            "pct": _pct_util(utilidad, neto),
+        }
+
+    del_anio = [i for i in pagadas if i["year"] == anio]
+    curso_anio = [i for i in curso if i["year"] == anio]
+
+    meses = []
+    for nmes, label in enumerate(_MESES_UTIL, start=1):
+        del_mes = [i for i in del_anio if i["month"] == nmes]
+        if not del_mes:
+            continue
+        utilidad = sum(i["utilidad"] for i in del_mes)
+        if abs(utilidad) < 0.5:
+            continue
+        meses.append({
+            "mes": nmes,
+            "label": label,
+            "n": len(del_mes),
+            "utilidad": utilidad,
+            "valor": utilidad,
+            "color": _COLORES_UTIL[(nmes - 1) % len(_COLORES_UTIL)],
+        })
+
+    por_anio = []
+    for year in sorted({i["year"] for i in pagadas if i["year"]}):
+        del_y = [i for i in pagadas if i["year"] == year]
+        utilidad = sum(i["utilidad"] for i in del_y)
+        por_anio.append({
+            "label": str(year),
+            "n": len(del_y),
+            "utilidad": utilidad,
+            "valor": utilidad,
+            "color": _COLORES_UTIL[(year - 2020) % len(_COLORES_UTIL)],
+        })
+
+    por_cliente: dict[str, dict] = {}
+    for item in del_anio:
+        slot = por_cliente.setdefault(item["cliente"], {"n": 0, "neto": 0.0, "utilidad": 0.0})
+        slot["n"] += 1
+        slot["neto"] += item["neto"]
+        slot["utilidad"] += item["utilidad"]
+    clientes = [
+        _fila_cliente(nombre, data["n"], data["neto"], data["utilidad"])
+        for nombre, data in por_cliente.items()
+    ]
+    clientes.sort(key=lambda c: (-c["utilidad"], -c["neto"], c["cliente"]))
+    clientes_pct = sorted(
+        [c for c in clientes if c["neto"] > 0],
+        key=lambda c: (-c["pct"], -c["utilidad"], c["cliente"]),
+    )
+
+    def _top(items, key):
+        if not items:
+            return None
+        return max(items, key=key)
+
+    con_utilidad = [c for c in clientes if abs(c["utilidad"]) >= 0.5]
+    dona_clientes = []
+    for i, cli in enumerate(con_utilidad[:5]):
+        dona_clientes.append({
+            "label": cli["cliente"],
+            "valor": cli["utilidad"],
+            "utilidad": cli["utilidad"],
+            "n": cli["n"],
+            "color": _COLORES_UTIL[i % len(_COLORES_UTIL)],
+        })
+    resto = con_utilidad[5:]
+    if resto:
+        dona_clientes.append({
+            "label": "Otros",
+            "valor": sum(c["utilidad"] for c in resto),
+            "utilidad": sum(c["utilidad"] for c in resto),
+            "n": sum(c["n"] for c in resto),
+            "color": "#94a3b8",
+        })
+
+    return {
+        "anio": anio,
+        "anios": sorted(anios, reverse=True),
+        "pagada": _suma(del_anio),
+        "curso": _suma(curso_anio),
+        "historico": _suma(pagadas),
+        "meses": meses,
+        "conic_meses": _conic_util(meses),
+        "anios_dona": por_anio,
+        "conic_anios": _conic_util(por_anio),
+        "clientes": clientes,
+        "clientes_pct": clientes_pct,
+        "dona_clientes": dona_clientes,
+        "conic_clientes": _conic_util(dona_clientes),
+        "mas_contratos": _top(clientes, lambda c: (c["n"], c["neto"])),
+        "mayor_neto": _top(clientes, lambda c: (c["neto"], c["n"])),
+        "mayor_util": clientes[0] if clientes else None,
+        "mayor_pct": clientes_pct[0] if clientes_pct else None,
+        "curso_filas": sorted(curso_anio, key=lambda i: (-i["utilidad"], i["cliente"])),
+    }
+
+
 def estado_label_cot(estado: str | None) -> str:
     return {
         "borrador": "Borrador",
