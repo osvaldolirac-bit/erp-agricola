@@ -15,6 +15,10 @@
   {{ nav_modulo('modules.compras', secciones, sec_activa) }}
 
   {% if sec_activa == 'historial' %}
+  <style>
+    .corr-concepcion { color: #c0392b; }
+    .corr-carlos { color: #1d4ed8; }
+  </style>
   <div class="panel-card mb-3">
     <h2 class="h6 panel-title">🔍 Filtros</h2>
     <form method="get" class="row g-2">
@@ -57,7 +61,8 @@
               {% if row.es_doc_interno %}
                 <span class="text-muted" title="Sin factura real (documento interno): no lleva correlativo">—</span>
               {% elif row.folio_interno %}
-                <strong>{{ row.folio_interno }}</strong>
+                {% set razon_corr = (row.razon_social or '')|trim %}
+                <strong class="{% if razon_corr == 'La Concepción' %}corr-concepcion{% elif razon_corr == 'Carlos Lira' %}corr-carlos{% endif %}">{{ row.folio_interno }}</strong>
               {% elif puede_folio and row.puede_correlativo %}
               <form method="post" class="d-flex align-items-center gap-1 mb-0">
                 <input type="hidden" name="action" value="asignar_folio_interno">
