@@ -22,7 +22,7 @@
 <div class="page-head">
   <div>
     <h1>Utilidad de cotizaciones</h1>
-    <p>Utilidad de la cuenta de obra: valor neto menos compras, salidas de bodega y mano de obra pagada. Entra al acumulado cuando el cliente ya pagó toda la cuenta. Lo que sigue con saldo queda en curso.</p>
+    <p>Si la cuenta de obra ya tiene compras, bodega o mano de obra pagada, la utilidad es el valor neto menos esos gastos. Si todavía no hay gastos, la utilidad es lo que la cotización agregó sobre las partidas. Entra al acumulado cuando el cliente ya pagó toda la cuenta. Lo que sigue con saldo queda en curso.</p>
   </div>
   <form method="get" class="d-flex align-items-end gap-2">
     <div>
@@ -144,7 +144,7 @@
 
 <div class="panel">
   <h2 class="h5 fw-bold">Clientes con cotizaciones pagadas en {{ anio }}</h2>
-  <p class="util-sub">El porcentaje es la utilidad de la cuenta de obra dividida por el valor neto pagado.</p>
+  <p class="util-sub">El porcentaje es la utilidad dividida por el valor neto pagado.</p>
   <div class="table-responsive">
     <table class="table table-sm align-middle">
       <thead><tr><th>Cliente</th><th class="text-end">Cotizaciones</th><th class="text-end">Neto</th><th class="text-end">Utilidad</th><th class="text-end">%</th></tr></thead>
@@ -167,7 +167,7 @@
 
 <div class="panel">
   <h2 class="h5 fw-bold">Utilidad en curso {{ anio }}</h2>
-  <p class="util-sub">Aceptadas o enviadas que el cliente todavía no pagó por completo. La cifra es la de la cuenta de obra y no entra en las donas.</p>
+  <p class="util-sub">Aceptadas o enviadas que el cliente todavía no pagó por completo. No entran en las donas.</p>
   <div class="table-responsive">
     <table class="table table-sm align-middle">
       <thead><tr><th>Cotización</th><th>Cliente</th><th>Estado</th><th class="text-end">Saldo</th><th class="text-end">Utilidad</th></tr></thead>

@@ -657,11 +657,27 @@ def _gastos_cuenta_obra(db) -> tuple[dict[int, float], dict[int, float]]:
     return compras, mo
 
 
+def _neto_cotizacion(raw) -> float:
+    """Valor neto sin IVA. Si la cotización vieja guardó el neto en cero, se saca del total."""
+    neto = float(raw["neto"] or 0)
+    if neto > 0:
+        return neto
+    total = float(raw["total"] or 0)
+    iva = float(raw["iva"] or 0)
+    if total > 0 and 0 < iva < total:
+        return round(total - iva, 2)
+    armado = float(raw["subtotal"] or 0) + float(raw["gg"] or 0) + float(raw["util_cot"] or 0)
+    if armado > 0:
+        return round(armado, 2)
+    return total
+
+
 def resumen_utilidad_cotizaciones(db, anio: int) -> dict:
     """Utilidad real de la cuenta de obra, según la versión vigente.
 
-    La utilidad es el valor neto menos compras, salidas de bodega y mano de
-    obra pagada, la misma cifra de la etiqueta en la cotización.
+    Si la cuenta de obra ya tiene compras, bodega o mano de obra pagada, la
+    utilidad es el valor neto menos esos gastos. Si todavía no hay gastos, la
+    utilidad es lo que la cotización agregó sobre el subtotal de las partidas.
     Acumulada: la cuenta por cobrar de esa cotización está en cero.
     En curso: está enviada o aceptada y el cliente todavía no pagó todo.
     Rechazadas y borradores no entran. En una enviada todavía no hay gastos.
@@ -674,6 +690,10 @@ def resumen_utilidad_cotizaciones(db, anio: int) -> dict:
                COALESCE(cl.razon_social, 'Sin cliente') AS cliente,
                COALESCE(cot.valor_neto, 0) AS neto,
                COALESCE(cot.total, 0) AS total,
+               COALESCE(cot.iva, 0) AS iva,
+               COALESCE(cot.subtotal, 0) AS subtotal,
+               COALESCE(cot.gg_monto, 0) AS gg,
+               COALESCE(cot.utilidad_monto, 0) AS util_cot,
                COALESCE(SUM(cu.saldo), 0) AS saldo,
                COALESCE(SUM(cu.monto), 0) AS cobrado,
                COUNT(cu.id) AS ncu
@@ -694,17 +714,23 @@ def resumen_utilidad_cotizaciones(db, anio: int) -> dict:
         fecha = str(raw["fecha"] or "")
         year = int(fecha[:4]) if len(fecha) >= 4 and fecha[:4].isdigit() else 0
         month = int(fecha[5:7]) if len(fecha) >= 7 and fecha[5:7].isdigit() else 0
-        neto = float(raw["neto"] or 0)
-        if neto <= 0:
-            neto = float(raw["total"] or 0)
+        neto = _neto_cotizacion(raw)
+        subtotal = float(raw["subtotal"] or 0)
         cot_id = int(raw["id"])
         compras = round(compras_obra.get(cot_id, 0.0), 2) if estado == "aprobada" else 0.0
         mo_pagada = round(mo_obra.get(cot_id, 0.0), 2)
+        gasto = round(compras + mo_pagada, 2)
+        if gasto > 0:
+            utilidad = round(neto - gasto, 2)
+        elif subtotal > 0:
+            utilidad = round(neto - subtotal, 2)
+        else:
+            utilidad = 0.0
         item = {
             "folio": raw["folio"] or "",
             "cliente": raw["cliente"] or "Sin cliente",
             "estado": estado,
-            "utilidad": round(neto - compras - mo_pagada, 2),
+            "utilidad": utilidad,
             "neto": neto,
             "saldo": float(raw["saldo"] or 0),
             "ncu": int(raw["ncu"] or 0),
