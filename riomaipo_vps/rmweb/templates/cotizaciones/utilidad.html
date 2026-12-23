@@ -1,0 +1,190 @@
+{% extends "base.html" %}
+{% block title %}Utilidad{% endblock %}
+{% block content %}
+<style>
+  .util-donas { display: flex; flex-wrap: wrap; gap: 22px; }
+  .util-dona { display: flex; gap: 14px; align-items: flex-start; min-width: 280px; flex: 1; }
+  .util-anillo {
+    width: 108px; height: 108px; border-radius: 50%; flex: none;
+    display: grid; place-items: center; background: #e6e8ec;
+  }
+  .util-anillo span {
+    width: 74px; height: 74px; border-radius: 50%; background: #fff;
+    display: grid; place-items: center; text-align: center;
+    font-weight: 800; color: #1a2b3c; font-size: .78rem; line-height: 1.15; padding: 6px;
+  }
+  .util-dona h3 { font-size: 1rem; margin: 0 0 2px; }
+  .util-leyenda { list-style: none; padding: 0; margin: 8px 0 0; }
+  .util-leyenda li { display: flex; gap: 8px; align-items: baseline; font-size: .85rem; color: #334155; margin: 2px 0; }
+  .util-leyenda i { width: 10px; height: 10px; border-radius: 50%; display: inline-block; flex: none; margin-top: 4px; }
+  .util-sub { color: #5b6b7c; font-size: .85rem; }
+</style>
+<div class="page-head">
+  <div>
+    <h1>Utilidad de cotizaciones</h1>
+    <p>Si la cuenta de obra ya tiene compras, bodega o mano de obra pagada, la utilidad es el valor neto menos esos gastos. Si todavía no hay gastos, la utilidad es lo que la cotización agregó sobre las partidas. Entra al acumulado cuando el cliente ya pagó toda la cuenta. Lo que sigue con saldo queda en curso.</p>
+  </div>
+  <form method="get" class="d-flex align-items-end gap-2">
+    <div>
+      <label class="form-label fw-bold mb-1">Año</label>
+      <select class="form-select" name="anio" onchange="this.form.submit()">
+        {% for y in resumen.anios %}
+        <option value="{{ y }}" {% if y == anio %}selected{% endif %}>{{ y }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <a class="btn btn-outline-secondary" href="{{ url_for('cotizaciones_list') }}">Volver a cotizaciones</a>
+  </form>
+</div>
+
+<div class="kpi-grid">
+  <div class="kpi green"><div class="label">Utilidad acumulada {{ anio }}</div><div class="value">{{ clp(resumen.pagada.utilidad) }}</div><div class="hint">{{ resumen.pagada.n }} cotizaciones pagadas</div></div>
+  <div class="kpi blue"><div class="label">Valor neto pagado</div><div class="value">{{ clp(resumen.pagada.neto) }}</div><div class="hint">Base de la utilidad</div></div>
+  <div class="kpi cyan"><div class="label">Utilidad %</div><div class="value">{{ '%.1f'|format(resumen.pagada.pct) }} %</div><div class="hint">Utilidad dividida por el neto</div></div>
+  <div class="kpi pink"><div class="label">En curso {{ anio }}</div><div class="value">{{ clp(resumen.curso.utilidad) }}</div><div class="hint">{{ resumen.curso.n }} todavía sin pago completo</div></div>
+</div>
+
+<div class="panel">
+  <div class="util-donas">
+    <div class="util-dona">
+      <div class="util-anillo" style="background: {{ resumen.conic_meses }};">
+        <span>{{ anio }}<br>{{ clp(resumen.pagada.utilidad) }}</span>
+      </div>
+      <div>
+        <h3>Por mes</h3>
+        <div class="util-sub">Cuenta de obra de lo ya pagado en {{ anio }}</div>
+        {% if resumen.meses %}
+        <ul class="util-leyenda">
+          {% for m in resumen.meses %}
+          <li><i style="background:{{ m.color }}"></i><span>{{ m.label }} · {{ clp(m.utilidad) }} · {{ m.n }}</span></li>
+          {% endfor %}
+        </ul>
+        {% else %}
+        <p class="util-sub mb-0 mt-2">Este año no hay utilidad cobrada.</p>
+        {% endif %}
+      </div>
+    </div>
+    <div class="util-dona">
+      <div class="util-anillo" style="background: {{ resumen.conic_anios }};">
+        <span>Total<br>{{ clp(resumen.historico.utilidad) }}</span>
+      </div>
+      <div>
+        <h3>Por año</h3>
+        <div class="util-sub">Histórico de lo ya pagado</div>
+        {% if resumen.anios_dona %}
+        <ul class="util-leyenda">
+          {% for a in resumen.anios_dona %}
+          <li><i style="background:{{ a.color }}"></i><span>{{ a.label }} · {{ clp(a.utilidad) }} · {{ a.n }}</span></li>
+          {% endfor %}
+        </ul>
+        {% else %}
+        <p class="util-sub mb-0 mt-2">Todavía no hay utilidad cobrada.</p>
+        {% endif %}
+      </div>
+    </div>
+    <div class="util-dona">
+      <div class="util-anillo" style="background: {{ resumen.conic_clientes }};">
+        <span>Año<br>{{ clp(resumen.pagada.utilidad) }}</span>
+      </div>
+      <div>
+        <h3>Por cliente</h3>
+        <div class="util-sub">Utilidad nominal de {{ anio }}. Los cinco primeros y el resto junto.</div>
+        {% if resumen.dona_clientes %}
+        <ul class="util-leyenda">
+          {% for c in resumen.dona_clientes %}
+          <li><i style="background:{{ c.color }}"></i><span>{{ c.label }} · {{ clp(c.utilidad) }}</span></li>
+          {% endfor %}
+        </ul>
+        {% else %}
+        <p class="util-sub mb-0 mt-2">Sin clientes con pago completo en este año.</p>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="kpi-grid">
+  <div class="kpi blue">
+    <div class="label">Más contrata</div>
+    {% if resumen.mas_contratos %}
+    <div class="value">{{ resumen.mas_contratos.cliente }}</div>
+    <div class="hint">{{ resumen.mas_contratos.n }} cotizaciones pagadas · {{ clp(resumen.mas_contratos.neto) }} neto</div>
+    {% else %}
+    <div class="value">—</div>
+    {% endif %}
+  </div>
+  <div class="kpi cyan">
+    <div class="label">Mayor neto</div>
+    {% if resumen.mayor_neto %}
+    <div class="value">{{ resumen.mayor_neto.cliente }}</div>
+    <div class="hint">{{ clp(resumen.mayor_neto.neto) }}</div>
+    {% else %}
+    <div class="value">—</div>
+    {% endif %}
+  </div>
+  <div class="kpi green">
+    <div class="label">Mayor utilidad</div>
+    {% if resumen.mayor_util %}
+    <div class="value">{{ resumen.mayor_util.cliente }}</div>
+    <div class="hint">{{ clp(resumen.mayor_util.utilidad) }}</div>
+    {% else %}
+    <div class="value">—</div>
+    {% endif %}
+  </div>
+  <div class="kpi pink">
+    <div class="label">Mayor utilidad %</div>
+    {% if resumen.mayor_pct %}
+    <div class="value">{{ resumen.mayor_pct.cliente }}</div>
+    <div class="hint">{{ '%.1f'|format(resumen.mayor_pct.pct) }} % sobre {{ clp(resumen.mayor_pct.neto) }}</div>
+    {% else %}
+    <div class="value">—</div>
+    {% endif %}
+  </div>
+</div>
+
+<div class="panel">
+  <h2 class="h5 fw-bold">Clientes con cotizaciones pagadas en {{ anio }}</h2>
+  <p class="util-sub">El porcentaje es la utilidad dividida por el valor neto pagado.</p>
+  <div class="table-responsive">
+    <table class="table table-sm align-middle">
+      <thead><tr><th>Cliente</th><th class="text-end">Cotizaciones</th><th class="text-end">Neto</th><th class="text-end">Utilidad</th><th class="text-end">%</th></tr></thead>
+      <tbody>
+        {% for c in resumen.clientes %}
+        <tr>
+          <td>{{ c.cliente }}</td>
+          <td class="text-end">{{ c.n }}</td>
+          <td class="text-end">{{ clp(c.neto) }}</td>
+          <td class="text-end">{{ clp(c.utilidad) }}</td>
+          <td class="text-end">{{ '%.1f'|format(c.pct) }} %</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="5" class="text-muted">Sin movimientos pagados en este año.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="panel">
+  <h2 class="h5 fw-bold">Utilidad en curso {{ anio }}</h2>
+  <p class="util-sub">Aceptadas o enviadas que el cliente todavía no pagó por completo. No entran en las donas.</p>
+  <div class="table-responsive">
+    <table class="table table-sm align-middle">
+      <thead><tr><th>Cotización</th><th>Cliente</th><th>Estado</th><th class="text-end">Saldo</th><th class="text-end">Utilidad</th></tr></thead>
+      <tbody>
+        {% for f in resumen.curso_filas %}
+        <tr>
+          <td>{{ f.folio }}</td>
+          <td>{{ f.cliente }}</td>
+          <td>{{ estado_label_cot(f.estado) }}</td>
+          <td class="text-end">{% if f.ncu %}{{ clp(f.saldo) }}{% else %}Sin cuenta{% endif %}</td>
+          <td class="text-end">{{ clp(f.utilidad) }}</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="5" class="text-muted">No hay utilidad en curso en este año.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

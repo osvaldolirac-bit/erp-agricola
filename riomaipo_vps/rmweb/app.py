@@ -935,11 +935,15 @@ def cotizaciones_list():
     sum_apr = sum(float(r["total"] or 0) for r in rows if r["estado"] == "aprobada")
     sum_rec = sum(float(r["total"] or 0) for r in rows if r["estado"] == "rechazada")
     conv = (n_apr / n_total * 100) if n_total else 0
+    anio_util = core.hoy_chile().year
+    utilidad = core.resumen_utilidad_cotizaciones(db, anio_util)
     db.close()
     return render_template(
         "cotizaciones/lista.html",
         active="cotizaciones",
         rows=rows,
+        anio_util=anio_util,
+        utilidad=utilidad,
         kpis={
             "n_total": n_total,
             "sum_total": sum_total,
@@ -949,6 +953,26 @@ def cotizaciones_list():
             "sum_rec": sum_rec,
             "conv": conv,
         },
+    )
+
+
+@app.route("/cotizaciones/utilidad")
+@login_required
+def cotizaciones_utilidad():
+    anio = request.args.get("anio", type=int) or core.hoy_chile().year
+    db = core.conn()
+    resumen = core.resumen_utilidad_cotizaciones(db, anio)
+    db.close()
+    if anio not in resumen["anios"]:
+        anio = resumen["anios"][0] if resumen["anios"] else anio
+        db = core.conn()
+        resumen = core.resumen_utilidad_cotizaciones(db, anio)
+        db.close()
+    return render_template(
+        "cotizaciones/utilidad.html",
+        active="utilidad",
+        anio=anio,
+        resumen=resumen,
     )
 
 
