@@ -58,6 +58,7 @@
         <input type="hidden" name="action" value="leer_documento">
         <input type="file" name="foto" id="fotoLector" class="d-none" accept="image/*" capture="environment">
         <button type="button" class="btn btn-primary btn-lg w-100" id="btnAbrirCamara" {% if not clave_gemini_guardada %}disabled{% endif %}>Abrir cámara</button>
+        <p class="small text-muted mt-2 mb-0" id="lectorEstado" hidden>Leyendo la foto…</p>
       </form>
 
       {% if lectura %}
@@ -155,12 +156,63 @@
     {% endif %}
   </main>
   <script>
+  function comprimirFoto(archivo) {
+    return new Promise(function (resolve) {
+      const url = URL.createObjectURL(archivo);
+      const img = new Image();
+      img.onload = function () {
+        const max = 1600;
+        let w = img.width;
+        let h = img.height;
+        if (w > max || h > max) {
+          const escala = Math.min(max / w, max / h);
+          w = Math.round(w * escala);
+          h = Math.round(h * escala);
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+        canvas.toBlob(function (blob) {
+          URL.revokeObjectURL(url);
+          resolve(blob || archivo);
+        }, 'image/jpeg', 0.75);
+      };
+      img.onerror = function () {
+        URL.revokeObjectURL(url);
+        resolve(archivo);
+      };
+      img.src = url;
+    });
+  }
   const btnCamara = document.getElementById('btnAbrirCamara');
   const fotoLector = document.getElementById('fotoLector');
   if (btnCamara && fotoLector) {
     btnCamara.addEventListener('click', function () { fotoLector.click(); });
     fotoLector.addEventListener('change', function () {
-      if (fotoLector.files && fotoLector.files.length) fotoLector.form.submit();
+      if (!fotoLector.files || !fotoLector.files.length) return;
+      const estado = document.getElementById('lectorEstado');
+      btnCamara.disabled = true;
+      btnCamara.textContent = 'Leyendo la foto…';
+      if (estado) estado.hidden = false;
+      comprimirFoto(fotoLector.files[0]).then(function (blob) {
+        const datos = new FormData();
+        datos.append('action', 'leer_documento');
+        datos.append('foto', blob, 'boleta.jpg');
+        return fetch(window.location.href, { method: 'POST', body: datos, credentials: 'same-origin' });
+      }).then(function (resp) {
+        if (!resp.ok) throw new Error('lectura');
+        return resp.text();
+      }).then(function (html) {
+        document.open();
+        document.write(html);
+        document.close();
+      }).catch(function () {
+        btnCamara.disabled = false;
+        btnCamara.textContent = 'Abrir cámara';
+        if (estado) estado.hidden = true;
+        alert('No se pudo leer la foto. Intente de nuevo.');
+      });
     });
   }
   if ('serviceWorker' in navigator && btnCamara) {

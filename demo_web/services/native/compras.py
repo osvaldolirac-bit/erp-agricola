@@ -870,9 +870,6 @@ def view(user_email: str, user_rol: str):
     sec = request.args.get("sec", "historial")
     modo = request.args.get("modo") or request.form.get("modo", "gastos")
 
-    if sec == "lector" and request.method == "GET" and request.args.get("lector_manifest") != "1" and request.args.get("lector_sw") != "1":
-        return redirect(url_for("lector_compras.pagina"))
-
     if request.args.get("lector_manifest") == "1":
         from flask import jsonify
 

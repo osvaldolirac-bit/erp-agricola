@@ -14,7 +14,7 @@ from flask import request, session
 
 CLAVE_META = "gemini_api_key_compras"
 SESION_LECTURA = "compras_lectura"
-MODELOS = ("gemini-2.5-flash", "gemini-2.0-flash", "gemini-flash-latest")
+MODELOS = ("gemini-3.5-flash-lite", "gemini-flash-latest")
 MAX_FOTO = 8 * 1024 * 1024
 
 PROMPT = """Lee la foto de este documento chileno (boleta o factura) y responde solo con un JSON, sin texto alrededor.
@@ -277,7 +277,7 @@ def _llamar_gemini(clave: str, mime: str, foto: bytes) -> dict:
                 url,
                 params={"key": clave},
                 json=payload,
-                timeout=60,
+                timeout=35,
             )
         except requests.RequestException:
             ultimo = "No se pudo conectar con Gemini."
@@ -366,6 +366,25 @@ def normalizar_lectura(data: dict) -> dict:
     }
 
 
+def _jpeg_para_gemini(blob: bytes) -> bytes:
+    """Achica la foto del celular y la deja en JPEG para que la lectura no se quede pegada."""
+    import io
+
+    from PIL import Image
+
+    try:
+        imagen = Image.open(io.BytesIO(blob))
+        imagen = imagen.convert("RGB")
+        imagen.thumbnail((1600, 1600))
+        salida = io.BytesIO()
+        imagen.save(salida, format="JPEG", quality=75)
+        return salida.getvalue()
+    except Exception as exc:
+        if blob[:3] == b"\xff\xd8\xff":
+            return blob
+        raise RuntimeError("No se pudo abrir la foto. Sáquela de nuevo.") from exc
+
+
 def leer_foto(conn) -> dict:
     clave = clave_guardada(conn)
     if not clave:
@@ -381,11 +400,9 @@ def leer_foto(conn) -> dict:
         return {"ok": False, "msg": "La foto llegó vacía."}
     if len(blob) > MAX_FOTO:
         return {"ok": False, "msg": "La foto pesa demasiado. Sáquela de nuevo."}
-    mime = (foto.mimetype or "image/jpeg").split(";")[0].strip() or "image/jpeg"
-    if mime not in {"image/jpeg", "image/png", "image/webp", "image/heic", "image/heif"}:
-        mime = "image/jpeg"
     try:
-        data = normalizar_lectura(_llamar_gemini(clave, mime, blob))
+        blob = _jpeg_para_gemini(blob)
+        data = normalizar_lectura(_llamar_gemini(clave, "image/jpeg", blob))
     except Exception as exc:
         msg = str(exc) or "No se pudo leer el documento."
         if clave and clave in msg:

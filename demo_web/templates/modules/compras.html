@@ -479,7 +479,10 @@
     <h2 class="h6">Lector de boletas y facturas</h2>
     <p class="small text-muted mb-2">Este enlace abre el lector en el celular, como el de riego o petróleo. No entra al inicio del ERP. La primera vez pide la clave; después el ícono abre la cámara.</p>
     <p class="small mb-2"><a href="{{ lector_url }}">{{ lector_url }}</a></p>
-    <input type="text" class="form-control form-control-sm font-monospace mb-3" value="{{ lector_url }}" readonly>
+    <div class="input-group mb-3">
+      <input type="text" id="lectorUrlCopiar" class="form-control form-control-sm font-monospace" value="{{ lector_url }}" readonly>
+      <button type="button" class="btn btn-outline-primary btn-sm" id="btnCopiarLector">Copiar</button>
+    </div>
     {% if not clave_gemini_guardada %}
     <div class="alert alert-warning">Falta la clave de Gemini. {% if es_admin %}Guárdela en Configuración.{% else %}Pídale a un administrador que la guarde en Configuración.{% endif %}</div>
     {% endif %}
@@ -826,6 +829,17 @@ if (cajaTipo) {
   toggleCajaProveedor();
 }
 
+const btnCopiarLector = document.getElementById('btnCopiarLector');
+const lectorUrlCopiar = document.getElementById('lectorUrlCopiar');
+if (btnCopiarLector && lectorUrlCopiar) {
+  btnCopiarLector.addEventListener('click', function () {
+    lectorUrlCopiar.select();
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(lectorUrlCopiar.value).catch(function () {});
+    }
+    btnCopiarLector.textContent = 'Copiado';
+  });
+}
 const btnCamara = document.getElementById('btnAbrirCamara');
 const fotoLector = document.getElementById('fotoLector');
 if (btnCamara && fotoLector) {
