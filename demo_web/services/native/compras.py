@@ -827,22 +827,34 @@ def _post_eliminar_factura(demo, conn) -> dict:
 
 
 def gather_compras(user_email: str, user_rol: str) -> dict:
+    from demo_web.services.native.compras_lector import (
+        contexto_config,
+        contexto_lector,
+        secciones_para,
+    )
+
     demo = get_demo_module()
     bind_user_session(user_email, user_rol)
+    admin = bool(demo.es_admin()) and not bool(demo.es_solo_lectura())
+    secciones = secciones_para(admin)
     sec = request.args.get("sec", "historial")
-    if sec not in {k for k, _ in SECCIONES}:
+    if sec not in {k for k, _ in secciones}:
         sec = "historial"
 
     conn = demo.conectar_db()
     try:
         demo._migrar_tipo_gasto_operacional(conn)
-        ctx: dict = {"secciones": SECCIONES, "sec_activa": sec}
+        ctx: dict = {"secciones": secciones, "sec_activa": sec}
         if sec == "historial":
             ctx.update(_historial(demo, conn))
         elif sec == "ingreso":
             ctx.update(_gather_ingreso(demo, conn))
         elif sec == "caja":
             ctx.update(_caja_chica(demo, conn, user_email))
+        elif sec == "lector":
+            ctx.update(contexto_lector(demo, conn))
+        elif sec == "config":
+            ctx.update(contexto_config(conn, admin))
         return ctx
     finally:
         conn.close()
@@ -855,7 +867,29 @@ def view(user_email: str, user_rol: str):
     sec = request.args.get("sec", "historial")
     modo = request.args.get("modo") or request.form.get("modo", "gastos")
 
+    if request.args.get("lector_manifest") == "1":
+        from flask import jsonify
+
+        from demo_web.services.native.compras_lector import manifest_lector
+
+        start = url_for("modules.compras", sec="lector")
+        icon = url_for("static", filename="apple-touch-icon.png")
+        return jsonify(manifest_lector(start, icon))
+    if request.args.get("lector_sw") == "1":
+        from flask import Response
+
+        from demo_web.services.native.compras_lector import SW_LECTOR
+
+        return Response(SW_LECTOR, mimetype="application/javascript")
+
     if request.method == "POST":
+        from demo_web.services.native.compras_lector import (
+            guardar_clave,
+            leer_foto,
+            limpiar_lectura,
+            preparar_guardado,
+        )
+
         action = request.form.get("action", "")
         conn = demo.conectar_db()
         try:
@@ -885,6 +919,27 @@ def view(user_email: str, user_rol: str):
                 result = _post_corregir_factura(demo, conn)
             elif action == "eliminar_factura":
                 result = _post_eliminar_factura(demo, conn)
+            elif action == "guardar_clave_gemini":
+                if not demo.es_admin() or demo.es_solo_lectura():
+                    result = {"ok": False, "msg": "Solo el administrador puede guardar la clave."}
+                else:
+                    result = guardar_clave(conn, request.form.get("clave_gemini") or "")
+            elif action == "leer_documento":
+                result = leer_foto(conn)
+            elif action == "guardar_lectura":
+                if demo.es_solo_lectura():
+                    result = {"ok": False, "msg": "Modo solo lectura: no puede guardar compras."}
+                else:
+                    tipo = (request.form.get("tipo_compra") or "gastos").strip()
+                    if tipo == "insumos":
+                        prep = preparar_guardado(demo, conn)
+                        result = prep if prep and not prep.get("ok") else _post_save_agro(demo, conn)
+                    elif tipo == "petroleo":
+                        result = _post_save_petroleo(demo, conn)
+                    else:
+                        result = _post_save_gastos(demo, conn)
+                    if result and result.get("ok"):
+                        limpiar_lectura()
 
             if result:
                 flash(result["msg"], "success" if result["ok"] else "danger")
@@ -893,6 +948,10 @@ def view(user_email: str, user_rol: str):
                     extra["modo"] = modo
                 if action == "caja_mov":
                     extra["encargado"] = request.form.get("encargado_id", "")
+                if action in {"guardar_clave_gemini"}:
+                    extra["sec"] = "config"
+                if action in {"leer_documento", "guardar_lectura"}:
+                    extra["sec"] = "historial" if result.get("ok") and action == "guardar_lectura" else "lector"
                 if action in {"corregir_factura", "eliminar_factura", "asignar_folio_interno"}:
                     extra["sec"] = "historial"
                     for k in ("q", "desde", "hasta"):

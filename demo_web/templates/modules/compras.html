@@ -2,6 +2,14 @@
 {% from "partials/nav_modulo.html" import nav_modulo %}
 {% from "partials/pdf_button.html" import pdf_btn %}
 {% block title %}Compras — {{ erp_title|default('ERP') }}{% endblock %}
+{% block extra_head %}
+{% if sec_activa == 'lector' %}
+<link rel="manifest" href="{{ url_for('modules.compras', sec='lector', lector_manifest=1) }}">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Lector">
+<meta name="theme-color" content="#0d6efd">
+{% endif %}
+{% endblock %}
 {% block content %}
 <div class="container-fluid py-3">
   <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
@@ -466,6 +474,192 @@
   {% endif %}
   {% endif %}
 
+  {% elif sec_activa == 'lector' %}
+  <div class="panel-card mb-3">
+    <h2 class="h6">Lector de boletas y facturas</h2>
+    <p class="small text-muted mb-2">Saque la foto, revise los datos y recién entonces guarde la compra. Para dejarlo en el celular, abra este enlace y use Agregar a pantalla de inicio.</p>
+    <p class="small mb-3"><a href="{{ url_for('modules.compras', sec='lector') }}">{{ request.url }}</a></p>
+    {% if not clave_gemini_guardada %}
+    <div class="alert alert-warning">Falta la clave de Gemini. {% if es_admin %}Guárdela en Configuración.{% else %}Pídale a un administrador que la guarde en Configuración.{% endif %}</div>
+    {% endif %}
+    <form method="post" enctype="multipart/form-data" action="{{ url_for('modules.compras', sec='lector') }}">
+      <input type="hidden" name="action" value="leer_documento">
+      <input type="file" name="foto" id="fotoLector" class="d-none" accept="image/*" capture="environment">
+      <button type="button" class="btn btn-primary" id="btnAbrirCamara" {% if not clave_gemini_guardada %}disabled{% endif %}>Abrir cámara</button>
+      <button type="submit" class="btn btn-outline-primary" {% if not clave_gemini_guardada %}disabled{% endif %}>Leer documento</button>
+    </form>
+  </div>
+
+  {% if lectura %}
+  <div class="panel-card mb-3">
+    <h2 class="h6">Revisar antes de guardar</h2>
+    {% if lectura.dudas %}<div class="alert alert-warning small">{{ lectura.dudas }}</div>{% endif %}
+    {% if lectura.proveedor %}<p class="small text-muted">Proveedor leído: {{ lectura.proveedor }}{% if lectura.rut_proveedor %} · {{ lectura.rut_proveedor }}{% endif %}</p>{% endif %}
+    <form method="post" action="{{ url_for('modules.compras', sec='lector') }}" id="formLectura">
+      <input type="hidden" name="action" value="guardar_lectura">
+      <input type="hidden" name="iva_bruto" id="lectorIvaBruto" value="1">
+      <div class="row g-2">
+        <div class="col-md-4">
+          <label class="form-label">Tipo de compra</label>
+          <select name="tipo_compra" id="lectorTipo" class="form-select form-select-sm">
+            <option value="gastos" {% if lectura.tipo_compra == 'gastos' %}selected{% endif %}>Gastos varios</option>
+            <option value="insumos" {% if lectura.tipo_compra == 'insumos' %}selected{% endif %}>Insumos bodega</option>
+            <option value="petroleo" {% if lectura.tipo_compra == 'petroleo' %}selected{% endif %}>Petróleo</option>
+          </select>
+        </div>
+        <div class="col-md-4">
+          <label class="form-label">Tipo de documento</label>
+          <select name="tipo_documento" class="form-select form-select-sm">
+            {% for codigo, nombre in tipos_documento_lector %}
+            <option value="{{ codigo }}" {% if lectura.tipo_documento == codigo %}selected{% endif %}>{{ nombre }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-md-4">
+          <label class="form-label">N° documento</label>
+          <input type="text" name="nro_doc" class="form-control form-control-sm" value="{{ lectura.numero }}" required>
+        </div>
+        <div class="col-md-4">
+          <label class="form-label">Proveedor</label>
+          <select name="proveedor" class="form-select form-select-sm" required>
+            <option value="">— Seleccione —</option>
+            {% for p in proveedores %}
+            <option value="{{ p.nombre }}" {% if p.nombre == proveedor_sugerido %}selected{% endif %}>{{ p.label }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-md-4">
+          <label class="form-label">Emisión</label>
+          <input type="date" name="fecha_emision" class="form-control form-control-sm" value="{{ lectura.fecha_emision or hoy }}" required>
+        </div>
+        <div class="col-md-4">
+          <label class="form-label">Vence</label>
+          <input type="date" name="fecha_vence" class="form-control form-control-sm" value="{{ lectura.fecha_emision or hoy }}" required>
+        </div>
+        <div class="col-md-4">
+          <label class="form-label">Razón social</label>
+          <select name="razon_social" class="form-select form-select-sm">
+            {% for r in razones_sociales %}
+            <option value="{{ r }}" {% if r == razon_sugerida %}selected{% endif %}>{{ r }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-md-8">
+          <label class="form-label">Concepto</label>
+          <input type="text" name="concepto" class="form-control form-control-sm" value="{{ lectura.concepto }}">
+        </div>
+      </div>
+
+      <div id="lectorGastos" class="mt-3">
+        <div class="row g-2">
+          <div class="col-md-4">
+            <label class="form-label">Tipo de gasto</label>
+            <select name="tipo_gasto" class="form-select form-select-sm">
+              {% for t in tipos_gasto %}<option value="{{ t }}">{{ t }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="col-md-4">
+            <label class="form-label">Monto ($)</label>
+            <input type="number" name="monto" id="lectorMonto" class="form-control form-control-sm" min="0" step="any" value="{{ monto_sugerido or '' }}">
+          </div>
+          <div class="col-md-4">
+            <label class="form-label">Imputación</label>
+            <div class="form-check">
+              <input class="form-check-input" type="radio" name="imputacion" id="lectorImpBruto" value="bruto">
+              <label class="form-check-label small" for="lectorImpBruto">Imputa bruto</label>
+            </div>
+            <div class="form-check">
+              <input class="form-check-input" type="radio" name="imputacion" id="lectorImpNeto" value="neto">
+              <label class="form-check-label small" for="lectorImpNeto">Imputa neto</label>
+            </div>
+          </div>
+          <div class="col-12">
+            <label class="form-label">Centros de costo</label>
+            <div class="row g-1">
+              {% for cc in centros_costo %}
+              <div class="col-md-3">
+                <div class="form-check">
+                  <input class="form-check-input lector-cc" type="checkbox" name="cc_{{ cc }}" value="1" id="lector_cc_{{ loop.index }}">
+                  <label class="form-check-label small" for="lector_cc_{{ loop.index }}">{{ cc }}</label>
+                </div>
+              </div>
+              {% endfor %}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div id="lectorPetroleo" class="mt-3 d-none">
+        <div class="alert alert-info small">Confirme litros y monto. Los litros cargan el estanque y la factura queda en Tesorería.</div>
+        <div class="row g-2">
+          <div class="col-md-4">
+            <label class="form-label">Litros</label>
+            <input type="number" name="litros" id="lectorLitros" class="form-control form-control-sm" min="0" step="0.01" value="{{ lectura.litros or '' }}">
+          </div>
+        </div>
+      </div>
+
+      <div id="lectorInsumos" class="mt-3 d-none">
+        <p class="small text-muted">Sin centro de costo. Cada línea se cruza con bodega; al guardar sube el stock y el PMP. El precio es neto unitario.</p>
+        <datalist id="lectorProductos">
+          {% for nom in productos_bodega %}<option value="{{ nom }}"></option>{% endfor %}
+        </datalist>
+        <input type="hidden" name="n_lineas" value="{{ lectura.lineas|length }}">
+        {% for ln in lectura.lineas %}
+        <div class="row g-2 mb-2">
+          <div class="col-md-5">
+            <label class="form-label small">Producto</label>
+            <input type="text" name="linea_nombre_{{ loop.index0 }}" class="form-control form-control-sm" list="lectorProductos" value="{{ ln.producto_bodega or ln.descripcion }}">
+            {% if ln.producto_bodega %}<div class="form-text">Bodega: {{ ln.producto_bodega }}</div>{% elif ln.descripcion %}<div class="form-text">No está en bodega: se creará como producto nuevo.</div>{% endif %}
+          </div>
+          <div class="col-md-2">
+            <label class="form-label small">Cantidad</label>
+            <input type="number" name="linea_cant_{{ loop.index0 }}" class="form-control form-control-sm" min="0" step="any" value="{{ ln.cantidad }}">
+          </div>
+          <div class="col-md-2">
+            <label class="form-label small">Unidad</label>
+            <input type="text" name="linea_um_{{ loop.index0 }}" class="form-control form-control-sm" value="{{ ln.unidad }}">
+          </div>
+          <div class="col-md-3">
+            <label class="form-label small">Neto unitario</label>
+            <input type="number" name="linea_neto_{{ loop.index0 }}" class="form-control form-control-sm" min="0" step="any" value="{{ ln.precio_unitario or '' }}">
+          </div>
+        </div>
+        {% else %}
+        <div class="alert alert-warning small">No se leyeron líneas. Cambie el tipo o vuelva a sacar la foto.</div>
+        {% endfor %}
+      </div>
+
+      <div class="mt-3">
+        <button type="submit" class="btn btn-primary btn-sm">Guardar compra</button>
+      </div>
+    </form>
+  </div>
+  {% endif %}
+
+  {% elif sec_activa == 'config' %}
+  <div class="panel-card mb-3">
+    <h2 class="h6">Configuración del lector</h2>
+    {% if not es_admin %}
+    <div class="alert alert-warning mb-0">Solo el administrador puede guardar la clave.</div>
+    {% else %}
+    <p class="small text-muted">Pegue la clave de Gemini. Después de guardarla no se vuelve a mostrar completa.</p>
+    {% if clave_gemini_guardada %}
+    <div class="alert alert-success">Clave guardada{% if clave_gemini_final %} · termina en {{ clave_gemini_final }}{% endif %}</div>
+    {% endif %}
+    <form method="post" action="{{ url_for('modules.compras', sec='config') }}" class="row g-2" autocomplete="off">
+      <input type="hidden" name="action" value="guardar_clave_gemini">
+      <div class="col-md-6">
+        <label class="form-label">Clave de Gemini</label>
+        <input type="password" name="clave_gemini" class="form-control form-control-sm" autocomplete="new-password" required>
+      </div>
+      <div class="col-md-3 d-flex align-items-end">
+        <button type="submit" class="btn btn-primary btn-sm">Guardar clave</button>
+      </div>
+    </form>
+    {% endif %}
+  </div>
+
   {% elif sec_activa == 'caja' %}
   {% if caja_vacia %}
   <div class="alert alert-warning">No hay encargados activos. Créelos en Administración → Encargados compras.</div>
@@ -635,5 +829,48 @@ if (cajaTipo) {
   cajaTipo.addEventListener('change', toggleCajaProveedor);
   toggleCajaProveedor();
 }
+
+const btnCamara = document.getElementById('btnAbrirCamara');
+const fotoLector = document.getElementById('fotoLector');
+if (btnCamara && fotoLector) {
+  btnCamara.addEventListener('click', function () { fotoLector.click(); });
+  fotoLector.addEventListener('change', function () {
+    if (fotoLector.files && fotoLector.files.length) fotoLector.form.submit();
+  });
+}
+if ('serviceWorker' in navigator && document.getElementById('btnAbrirCamara')) {
+  navigator.serviceWorker.register("{{ url_for('modules.compras', sec='lector', lector_sw=1) }}", { scope: "{{ url_for('modules.compras') }}" }).catch(function () {});
+}
+
+function aplicarTipoLector() {
+  const tipo = document.getElementById('lectorTipo');
+  if (!tipo) return;
+  const gastos = document.getElementById('lectorGastos');
+  const pet = document.getElementById('lectorPetroleo');
+  const ins = document.getElementById('lectorInsumos');
+  const monto = document.getElementById('lectorMonto');
+  const litros = document.getElementById('lectorLitros');
+  gastos.classList.toggle('d-none', tipo.value !== 'gastos');
+  pet.classList.toggle('d-none', tipo.value !== 'petroleo');
+  ins.classList.toggle('d-none', tipo.value !== 'insumos');
+  if (monto) monto.required = tipo.value !== 'insumos';
+  if (litros) litros.required = tipo.value === 'petroleo';
+  document.querySelectorAll('input[name="imputacion"]').forEach(function (el) {
+    el.required = tipo.value === 'gastos';
+  });
+}
+const lectorTipo = document.getElementById('lectorTipo');
+if (lectorTipo) {
+  lectorTipo.addEventListener('change', aplicarTipoLector);
+  aplicarTipoLector();
+}
+document.querySelectorAll('input[name="imputacion"]').forEach(function (el) {
+  el.addEventListener('change', function () {
+    const hidden = document.getElementById('lectorIvaBruto');
+    if (!hidden) return;
+    if (el.value === 'neto' && el.checked) hidden.disabled = true;
+    if (el.value === 'bruto' && el.checked) hidden.disabled = false;
+  });
+});
 </script>
 {% endblock %}
