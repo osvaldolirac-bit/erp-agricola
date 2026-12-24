@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import pandas as pd
-from flask import flash, render_template, request, session, url_for
+from flask import flash, redirect, render_template, request, session, url_for
 
 from demo_web.services.demo_loader import bind_user_session, get_demo_module
 from demo_web.services.module_runner import redirect_module, store_pdf
@@ -852,7 +852,10 @@ def gather_compras(user_email: str, user_rol: str) -> dict:
         elif sec == "caja":
             ctx.update(_caja_chica(demo, conn, user_email))
         elif sec == "lector":
+            from demo_web.services.native.compras_lector import url_lector_publico
+
             ctx.update(contexto_lector(demo, conn))
+            ctx["lector_url"] = url_lector_publico()
         elif sec == "config":
             ctx.update(contexto_config(conn, admin))
         return ctx
@@ -866,6 +869,9 @@ def view(user_email: str, user_rol: str):
 
     sec = request.args.get("sec", "historial")
     modo = request.args.get("modo") or request.form.get("modo", "gastos")
+
+    if sec == "lector" and request.method == "GET" and request.args.get("lector_manifest") != "1" and request.args.get("lector_sw") != "1":
+        return redirect(url_for("lector_compras.pagina"))
 
     if request.args.get("lector_manifest") == "1":
         from flask import jsonify

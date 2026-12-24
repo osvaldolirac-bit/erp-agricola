@@ -467,6 +467,20 @@ def limpiar_lectura() -> None:
     session.modified = True
 
 
+def url_lector_publico() -> str:
+    import os
+
+    from flask import current_app
+
+    base = (
+        os.environ.get("ERP_PUBLIC_BASE_URL")
+        or current_app.config.get("ERP_PUBLIC_BASE_URL")
+        or "https://erpmaster.cl"
+    ).rstrip("/")
+    prefix = (current_app.config.get("APPLICATION_ROOT") or "/agricola").rstrip("/")
+    return f"{base}{prefix}/lector-compras"
+
+
 def manifest_lector(start_url: str, icon_url: str) -> dict:
     return {
         "name": "Lector de compras",

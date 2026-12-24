@@ -49,6 +49,10 @@ def create_app(config_class=Config) -> Flask:
     app.register_blueprint(registro_riego_bp)
     app.register_blueprint(salida_petroleo_bp)
 
+    from demo_web.blueprints.lector_compras import bp as lector_compras_bp
+
+    app.register_blueprint(lector_compras_bp)
+
     from demo_web.services.mantenimiento import register_mantenimiento
 
     register_mantenimiento(app)

@@ -477,17 +477,13 @@
   {% elif sec_activa == 'lector' %}
   <div class="panel-card mb-3">
     <h2 class="h6">Lector de boletas y facturas</h2>
-    <p class="small text-muted mb-2">Saque la foto, revise los datos y recién entonces guarde la compra. Para dejarlo en el celular, abra este enlace y use Agregar a pantalla de inicio.</p>
-    <p class="small mb-3"><a href="{{ url_for('modules.compras', sec='lector') }}">{{ request.url }}</a></p>
+    <p class="small text-muted mb-2">Este enlace abre el lector en el celular, como el de riego o petróleo. No entra al inicio del ERP. La primera vez pide la clave; después el ícono abre la cámara.</p>
+    <p class="small mb-2"><a href="{{ lector_url }}">{{ lector_url }}</a></p>
+    <input type="text" class="form-control form-control-sm font-monospace mb-3" value="{{ lector_url }}" readonly>
     {% if not clave_gemini_guardada %}
     <div class="alert alert-warning">Falta la clave de Gemini. {% if es_admin %}Guárdela en Configuración.{% else %}Pídale a un administrador que la guarde en Configuración.{% endif %}</div>
     {% endif %}
-    <form method="post" enctype="multipart/form-data" action="{{ url_for('modules.compras', sec='lector') }}">
-      <input type="hidden" name="action" value="leer_documento">
-      <input type="file" name="foto" id="fotoLector" class="d-none" accept="image/*" capture="environment">
-      <button type="button" class="btn btn-primary" id="btnAbrirCamara" {% if not clave_gemini_guardada %}disabled{% endif %}>Abrir cámara</button>
-      <button type="submit" class="btn btn-outline-primary" {% if not clave_gemini_guardada %}disabled{% endif %}>Leer documento</button>
-    </form>
+    <a class="btn btn-primary" href="{{ lector_url }}">Abrir lector</a>
   </div>
 
   {% if lectura %}
