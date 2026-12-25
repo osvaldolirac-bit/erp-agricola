@@ -1018,27 +1018,38 @@ def validar_para_pendiente(demo, conn) -> dict | None:
     return None
 
 
-def _destinatarios_alerta(conn, usuario: str) -> list[str]:
-    dest = []
+def _destinatarios_alerta(conn) -> list[str]:
+    """Administradores del tenant y el correo receptor de su servidor."""
+    dest: list[str] = []
+    vistos: set[str] = set()
+
+    def _agregar(correo: str) -> None:
+        correo = (correo or "").strip()
+        clave = correo.lower()
+        if correo and "@" in correo and clave not in vistos:
+            vistos.add(clave)
+            dest.append(correo)
+
     try:
         rows = conn.execute(
-            "SELECT email FROM usuarios WHERE LOWER(COALESCE(rol, ''))='admin' ORDER BY email"
+            """SELECT email FROM usuarios
+               WHERE LOWER(COALESCE(rol, '')) IN ('admin', 'super_admin', 'admin_cliente')
+               ORDER BY email"""
         ).fetchall()
-        dest = [str(r[0]).strip() for r in rows if r and r[0]]
+        for row in rows:
+            _agregar(str(row[0] or ""))
     except Exception:
-        dest = []
-    usuario = (usuario or "").strip().lower()
-    dest = [d for d in dest if d.lower() != usuario]
-    if dest:
-        return dest
+        pass
     from demo_web.services.demo_loader import get_demo_module
 
     demo = get_demo_module()
-    conf = demo._conf_smtp_prod() if hasattr(demo, "_conf_smtp_prod") else None
-    receptor = str((conf or {}).get("receptor_admin") or "").strip()
-    if receptor and receptor.lower() != usuario:
-        return [receptor]
-    return []
+    conf = None
+    if hasattr(demo, "_conf_smtp_prod"):
+        conf = demo._conf_smtp_prod()
+    elif hasattr(demo, "_conf_smtp_demo"):
+        conf = demo._conf_smtp_demo()
+    _agregar(str((conf or {}).get("receptor_admin") or ""))
+    return dest
 
 
 def enviar_alerta(conn, registro: dict) -> bool:
@@ -1051,7 +1062,7 @@ def enviar_alerta(conn, registro: dict) -> bool:
         from erp_correo_html import html_esc, plantilla_correo_html
     except Exception:
         return False
-    dest = _destinatarios_alerta(conn, registro.get("usuario") or "")
+    dest = _destinatarios_alerta(conn)
     if not dest:
         return False
     codigo = registro.get("codigo") or ""
@@ -1078,7 +1089,49 @@ def enviar_alerta(conn, registro: dict) -> bool:
         nombre_erp=nombre,
         pie="Registro vía Compra Link. Pendiente de autorización. Todavía no imputa.",
     )
-    asunto = f"{codigo} | Compra Link | {registro.get('proveedor', '')[:30]}"
+    asunto = f"{nombre} | {codigo} | Compra Link | {registro.get('proveedor', '')[:30]}"
+    return bool(demo._enviar_correo_html(asunto, cuerpo, dest))
+
+
+def enviar_alerta_autorizacion(conn, registro: dict, usuario: str) -> bool:
+    from demo_web.services.demo_loader import get_demo_module
+
+    demo = get_demo_module()
+    if not hasattr(demo, "_enviar_correo_html"):
+        return False
+    try:
+        from erp_correo_html import html_esc, plantilla_correo_html
+    except Exception:
+        return False
+    dest = _destinatarios_alerta(conn)
+    if not dest:
+        return False
+    codigo = registro.get("codigo") or ""
+    interior = f"""
+        <p style="color:#1F2933;line-height:1.55;margin:0 0 12px;">
+          Un administrador <b>autorizó</b> la compra de <b>Compra Link</b>
+          y quedó imputada en Compras.
+        </p>
+        <div style="background:#E8F5E9;border:1px solid #A5D6A7;border-radius:10px;padding:16px 18px;">
+          <p style="margin:6px 0;"><b>Código:</b> {html_esc(codigo)}</p>
+          <p style="margin:6px 0;"><b>Enviada por:</b> {html_esc(registro.get('usuario', ''))}</p>
+          <p style="margin:6px 0;"><b>Autorizada por:</b> {html_esc(usuario)}</p>
+          <p style="margin:6px 0;"><b>Tipo:</b> {html_esc(registro.get('tipo_txt', ''))}</p>
+          <p style="margin:6px 0;"><b>Documento:</b> {html_esc(registro.get('nro_doc', ''))}</p>
+          <p style="margin:6px 0;"><b>Proveedor:</b> {html_esc(registro.get('proveedor', ''))}</p>
+          <p style="margin:6px 0;"><b>Monto:</b> {html_esc(registro.get('monto_txt', ''))}</p>
+          <p style="margin:6px 0;"><b>Detalle:</b> {html_esc(registro.get('resumen', ''))}</p>
+        </div>
+    """
+    nombre = str(getattr(demo, "NOMBRE_ERP", None) or "ERP Agrícola")
+    cuerpo = plantilla_correo_html(
+        "vencimiento",
+        f"{codigo} — Compra Link autorizada",
+        interior,
+        nombre_erp=nombre,
+        pie="Compra Link autorizada e imputada en Compras.",
+    )
+    asunto = f"{nombre} | {codigo} autorizado | Compra Link | {registro.get('proveedor', '')[:30]}"
     return bool(demo._enviar_correo_html(asunto, cuerpo, dest))
 
 
@@ -1137,9 +1190,7 @@ def registrar_pendiente(demo, conn) -> dict:
         "monto_txt": monto_txt,
         "resumen": resumen,
     }
-    mail_ok = False
-    if not bool(demo.es_admin()):
-        mail_ok = enviar_alerta(conn, registro)
+    mail_ok = enviar_alerta(conn, registro)
     try:
         det = f"Link | {codigo} | {tipo_txt} | {nro} | {prov}" + (
             " | mail OK" if mail_ok else ""
@@ -1335,18 +1386,36 @@ def autorizar_registro(demo, conn, codigo: str, usuario: str) -> dict:
         (usuario, fh, factura_id, codigo),
     )
     conn.commit()
+    tipos = {"gastos": "Gastos varios", "insumos": "Insumos bodega", "petroleo": "Petróleo"}
+    fila = conn.execute(
+        """SELECT usuario, tipo_compra, nro_doc, proveedor, monto, resumen
+           FROM compras_link WHERE codigo=?""",
+        (codigo,),
+    ).fetchone()
+    monto = float(fila[4] or 0) if fila else 0
+    registro = {
+        "codigo": codigo,
+        "usuario": (fila[0] if fila else "") or "",
+        "tipo_txt": tipos.get((fila[1] if fila else "") or "", (fila[1] if fila else "") or ""),
+        "nro_doc": (fila[2] if fila else "") or "",
+        "proveedor": (fila[3] if fila else "") or "",
+        "monto_txt": demo.f_decimal(monto) if hasattr(demo, "f_decimal") else str(monto),
+        "resumen": (fila[5] if fila else "") or "",
+    }
+    mail_ok = enviar_alerta_autorizacion(conn, registro, usuario)
     try:
+        det = codigo + (" | mail OK" if mail_ok else "")
         conn.execute(
             "INSERT INTO bitacora (usuario, accion, detalle, fecha_hora) VALUES (?,?,?,?)",
-            (usuario, "COMPRA LINK AUTORIZAR", codigo, fh),
+            (usuario, "COMPRA LINK AUTORIZAR", det, fh),
         )
         conn.commit()
     except Exception:
         pass
-    return {
-        "ok": True,
-        "msg": f"{codigo} autorizado. {result.get('msg') or 'Compra imputada.'}",
-    }
+    aviso = f"{codigo} autorizado. {result.get('msg') or 'Compra imputada.'}"
+    if mail_ok:
+        aviso += " Se envió el correo de autorización."
+    return {"ok": True, "msg": aviso, "mail_ok": mail_ok}
 
 
 def rechazar_registro(demo, conn, codigo: str, usuario: str, motivo: str = "") -> dict:
