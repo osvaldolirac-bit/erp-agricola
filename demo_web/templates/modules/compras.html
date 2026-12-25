@@ -546,6 +546,10 @@
     <h2 class="h6">Revisar antes de guardar</h2>
     {% if lectura.dudas %}<div class="alert alert-warning small">{{ lectura.dudas }}</div>{% endif %}
     {% if lectura.proveedor %}<p class="small text-muted">Proveedor leído: {{ lectura.proveedor }}{% if lectura.rut_proveedor %} · {{ lectura.rut_proveedor }}{% endif %}</p>{% endif %}
+    {% if cliente_leido or cliente_rut %}<p class="small text-muted">Cliente leído: {{ cliente_leido or 'Sin nombre' }}{% if cliente_rut %} · {{ cliente_rut }}{% endif %}</p>{% endif %}
+    {% if cliente_alerta %}
+    <div class="alert alert-warning">{{ cliente_alerta }}</div>
+    {% endif %}
     {% if not proveedor_en_bd and lectura.proveedor %}
     <div class="alert alert-warning">El proveedor no está en la base. ¿Quiere crearlo con los datos del documento?</div>
     <form method="post" action="{{ url_for('modules.compras', sec='lector') }}" class="row g-2 mb-3">
@@ -706,6 +710,12 @@
       </div>
 
       <div class="mt-3">
+        {% if cliente_alerta %}
+        <div class="form-check mb-2">
+          <input class="form-check-input" type="checkbox" name="confirmar_cliente" value="1" id="confirmarCliente" required>
+          <label class="form-check-label" for="confirmarCliente">Sí, seguir con la compra</label>
+        </div>
+        {% endif %}
         <button type="submit" class="btn btn-primary btn-sm" {% if not proveedor_en_bd %}disabled{% endif %}>Enviar para autorización</button>
       </div>
     </form>

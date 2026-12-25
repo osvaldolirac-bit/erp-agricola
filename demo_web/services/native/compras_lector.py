@@ -25,6 +25,8 @@ Las fechas van como AAAA-MM-DD.
 fecha_emision es la fecha del documento.
 fecha_vencimiento es la fecha de vencimiento o de pago impresa en el documento. Si no aparece, déjala vacía. No copies la fecha de emisión.
 El RUT va con puntos y guion, por ejemplo 76.123.456-7.
+razon_social_comprador es el cliente o receptor del documento, no el proveedor.
+rut_comprador es el RUT del cliente o receptor. Si no aparece, déjalo vacío.
 
 Clasifica la compra en uno de estos tres tipos:
 - "gastos": gasto general, servicio, repuesto, ferretería u otro gasto que no es insumo de bodega ni petróleo.
@@ -43,6 +45,7 @@ JSON:
   "proveedor": "",
   "rut_proveedor": "",
   "razon_social_comprador": "",
+  "rut_comprador": "",
   "neto": null,
   "iva": null,
   "total": null,
@@ -263,6 +266,13 @@ def contexto_lector(demo, conn) -> dict:
             lectura.get("rut_proveedor") or "",
         )
         razon_sug = _razon_sugerida(lectura, razones)
+    cliente = revisar_cliente(lectura) if lectura else {
+        "ok": True,
+        "alerta": "",
+        "empresa": "",
+        "leido": "",
+        "rut": "",
+    }
     monto = None
     if lectura:
         monto = lectura.get("total")
@@ -276,6 +286,11 @@ def contexto_lector(demo, conn) -> dict:
         "proveedor_en_bd": bool(sugerido),
         "razon_sugerida": razon_sug,
         "razones_sociales": razones,
+        "cliente_ok": bool(cliente.get("ok")),
+        "cliente_alerta": cliente.get("alerta") or "",
+        "cliente_empresa": cliente.get("empresa") or "",
+        "cliente_leido": cliente.get("leido") or "",
+        "cliente_rut": cliente.get("rut") or "",
         "tipos_gasto": list(getattr(demo, "TIPOS_GASTO_ALTA", []) or []),
         "centros_costo": centros,
         "productos_bodega": productos,
@@ -406,6 +421,7 @@ def normalizar_lectura(data: dict) -> dict:
         "proveedor": str(data.get("proveedor") or "").strip(),
         "rut_proveedor": str(data.get("rut_proveedor") or "").strip(),
         "razon_social_comprador": str(data.get("razon_social_comprador") or "").strip(),
+        "rut_comprador": str(data.get("rut_comprador") or "").strip(),
         "neto": _num(data.get("neto")),
         "iva": _num(data.get("iva")),
         "total": _num(data.get("total")),
@@ -477,21 +493,129 @@ def leer_foto(conn) -> dict:
     return {"ok": True, "msg": "Documento leído. Revise los datos antes de guardar."}
 
 
+def _slug_compra() -> str:
+    try:
+        from demo_web.services.tenant_scope import tenant_slug
+
+        slug = tenant_slug()
+        if slug:
+            return slug
+    except Exception:
+        pass
+    return (session.get("tenant_slug") or "").strip().lower()
+
+
+def _clientes_empresa(slug: str) -> list[dict]:
+    if slug == "espino":
+        return [
+            {
+                "razon": "El Espino",
+                "rut": "773524475",
+                "claves": ("ESPINO",),
+            }
+        ]
+    if slug in {"concepcion", "lc"}:
+        return [
+            {
+                "razon": "La Concepción",
+                "rut": "760568139",
+                "claves": ("CONCEPCION",),
+            },
+            {
+                "razon": "Carlos Lira",
+                "rut": "40176861",
+                "claves": ("CARLOS LIRA",),
+            },
+        ]
+    return [
+        {
+            "razon": "ERP Demo Agrícola",
+            "rut": "",
+            "claves": ("DEMO AGRICOLA", "ERP DEMO"),
+        }
+    ]
+
+
+def _nombre_empresa(slug: str) -> str:
+    if slug == "espino":
+        return "El Espino"
+    if slug in {"concepcion", "lc"}:
+        return "La Concepción"
+    return "DEMO Agrícola"
+
+
+def _cliente_coincide(nombre: str, rut: str, clientes: list[dict]) -> dict | None:
+    clave_rut = _rut_clave(rut)
+    if len(clave_rut) >= 7:
+        for cliente in clientes:
+            if cliente.get("rut") and cliente["rut"] == clave_rut:
+                return cliente
+        # Un RUT conocido de otra empresa no se asimila por el nombre.
+        conocidos = {"760568139", "40176861", "773524475"}
+        if clave_rut in conocidos:
+            return None
+    texto = _norm(nombre)
+    if not texto:
+        return None
+    for cliente in clientes:
+        if any(clave in texto for clave in cliente.get("claves") or ()):
+            return cliente
+        if _norm(cliente.get("razon") or "") and _norm(cliente.get("razon") or "") in texto:
+            return cliente
+    return None
+
+
+def revisar_cliente(lectura: dict | None) -> dict:
+    slug = _slug_compra()
+    empresa = _nombre_empresa(slug)
+    clientes = _clientes_empresa(slug)
+    nombre = str((lectura or {}).get("razon_social_comprador") or "").strip()
+    rut = str((lectura or {}).get("rut_comprador") or "").strip()
+    if not nombre and not rut:
+        return {
+            "ok": False,
+            "empresa": empresa,
+            "leido": "",
+            "rut": "",
+            "alerta": (
+                f"No se leyó el cliente del documento. "
+                f"Revise si corresponde a {empresa}. ¿Quiere seguir con la compra?"
+            ),
+        }
+    if _cliente_coincide(nombre, rut, clientes):
+        return {"ok": True, "empresa": empresa, "leido": nombre, "rut": rut, "alerta": ""}
+    leido = nombre or "sin nombre"
+    if rut:
+        leido = f"{leido} · {rut}"
+    return {
+        "ok": False,
+        "empresa": empresa,
+        "leido": nombre,
+        "rut": rut,
+        "alerta": (
+            f"El cliente del documento ({leido}) no corresponde a los datos de {empresa}. "
+            f"¿Quiere seguir con la compra?"
+        ),
+    }
+
+
 def _razon_sugerida(lectura: dict, razones: list[str]) -> str:
+    hallado = _cliente_coincide(
+        lectura.get("razon_social_comprador") or "",
+        lectura.get("rut_comprador") or "",
+        _clientes_empresa(_slug_compra()),
+    )
+    if hallado:
+        for razon in razones:
+            if _norm(razon) == _norm(hallado.get("razon") or ""):
+                return razon
+        return hallado.get("razon") or (razones[0] if razones else "")
     texto = (lectura.get("razon_social_comprador") or "").strip().lower()
     if not texto:
         return razones[0] if razones else ""
     for razon in razones:
         if razon.lower() in texto or texto in razon.lower():
             return razon
-    if "carlos" in texto:
-        for razon in razones:
-            if "carlos" in razon.lower():
-                return razon
-    if "concep" in texto:
-        for razon in razones:
-            if "concep" in razon.lower():
-                return razon
     return razones[0] if razones else ""
 
 
@@ -793,6 +917,12 @@ def validar_para_pendiente(demo, conn) -> dict | None:
         }
     if not nro:
         return {"ok": False, "msg": "Ingrese el número de documento."}
+    cliente = revisar_cliente(session.get(SESION_LECTURA) or {})
+    if not cliente.get("ok") and request.form.get("confirmar_cliente") != "1":
+        return {
+            "ok": False,
+            "msg": cliente.get("alerta") or "El cliente del documento no corresponde. Confirme si quiere seguir.",
+        }
     if tipo == "insumos":
         prep = preparar_guardado(demo, conn)
         from demo_web.services.native.compras import _clear_car
