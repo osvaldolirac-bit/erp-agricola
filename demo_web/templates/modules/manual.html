@@ -11,6 +11,7 @@
       <a href="{{ url_for('modules.manual', doc='guia') }}" class="btn btn-sm {% if doc != 'completo' %}btn-primary{% else %}btn-outline-primary{% endif %}">Guía rápida</a>
       <a href="{{ url_for('modules.manual', doc='completo') }}" class="btn btn-sm {% if doc == 'completo' %}btn-primary{% else %}btn-outline-primary{% endif %}">Manual completo</a>
     </div>
+    <a class="btn btn-sm btn-outline-success" href="{{ url_for('static', filename='manual-compra-link.pdf') }}" target="_blank" rel="noopener">Manual Compra Link PDF</a>
   </div>
   <div class="panel-card manual-viewer">
     {{ html|safe }}
