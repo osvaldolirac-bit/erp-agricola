@@ -35,6 +35,105 @@ def _sesion_lista() -> bool:
     return bool(session.get("email") and session.get("tenant_slug"))
 
 
+def _empresas_del_usuario(email: str) -> list[dict]:
+    """Empresas donde existe ese correo, igual que Cambiar empresa del ERP."""
+    try:
+        from demo_web.auth.tenant_access import list_accessible_tenants
+
+        return list_accessible_tenants(email)
+    except ImportError:
+        pass
+    from demo_web.auth.user_db import fetch_bridge_user
+    from demo_web.services.erp_loader import get_erp_module_for
+    from demo_web.tenants import list_tenants
+
+    out = []
+    for tenant in list_tenants():
+        if tenant.get("kind") not in {"lc", "demo", "espino"}:
+            continue
+        slug = str(tenant.get("slug") or "").strip().lower()
+        try:
+            erp = get_erp_module_for(slug)
+            conn = erp.conectar_db()
+            try:
+                row = fetch_bridge_user(conn, email)
+            finally:
+                conn.close()
+            if not row or not erp.usuario_prueba_vigente(row[2]):
+                continue
+            rol = (
+                erp.normalizar_rol_usuario(row[1], row[0])
+                if hasattr(erp, "normalizar_rol_usuario")
+                else row[1]
+            )
+            out.append(
+                {
+                    "slug": slug,
+                    "nombre": tenant.get("nombre") or slug,
+                    "rol": rol,
+                }
+            )
+        except Exception:
+            continue
+    return out
+
+
+def _contexto_empresa() -> dict:
+    from demo_web.tenants import get_tenant
+
+    email = (session.get("email") or "").strip()
+    actual = (session.get("tenant_slug") or "").strip().lower()
+    empresas = _empresas_del_usuario(email)
+    tenant = get_tenant(actual) or {}
+    otras = [e for e in empresas if str(e.get("slug") or "").strip().lower() != actual]
+    return {
+        "empresa_actual": tenant.get("nombre") or actual,
+        "empresas_cambio": otras,
+        "usuario_email": email,
+    }
+
+
+def _cambiar_empresa() -> str | None:
+    from demo_web.auth.routes import _activate_session
+
+    email = (session.get("email") or "").strip()
+    slug = (request.form.get("tenant_slug") or "").strip().lower()
+    actual = (session.get("tenant_slug") or "").strip().lower()
+    if not email or not slug:
+        return "No se pudo cambiar de empresa."
+    if slug == actual:
+        return None
+    try:
+        from demo_web.services.mantenimiento import en_mantenimiento
+
+        if en_mantenimiento(slug):
+            return "Esa empresa está en mantención."
+    except Exception:
+        pass
+    elegida = next(
+        (e for e in _empresas_del_usuario(email) if str(e.get("slug") or "").strip().lower() == slug),
+        None,
+    )
+    if not elegida:
+        return "Su usuario no tiene acceso a esa empresa."
+    try:
+        _activate_session(
+            email=email,
+            rol=elegida.get("rol") or "operador",
+            tenant_slug=slug,
+            accessible_tenants=_empresas_del_usuario(email),
+        )
+    except TypeError:
+        _activate_session(
+            email=email,
+            rol=elegida.get("rol") or "operador",
+            tenant_slug=slug,
+        )
+    session.pop("login_next", None)
+    session["compra_link_aviso"] = f"Ahora está en {elegida.get('nombre') or slug}."
+    return None
+
+
 def _entrar() -> str | None:
     from demo_web.auth.routes import _activate_session, _find_login_matches
 
@@ -95,6 +194,13 @@ def pagina():
             return redirect(url_for("lector_compras.pagina"))
         pendiente = session.get("lector_pendiente")
 
+    if request.method == "POST" and (request.form.get("action") or "") == "cambiar_empresa":
+        if not _sesion_lista():
+            return redirect(url_for("lector_compras.pagina"))
+        error = _cambiar_empresa()
+        if not error:
+            return redirect(url_for("lector_compras.pagina"))
+
     if not _sesion_lista():
         return render_template(
             "lector_compras/form.html",
@@ -104,6 +210,9 @@ def pagina():
             enlace=url_lector_publico(),
         )
 
+    aviso = session.pop("compra_link_aviso", None) or aviso
+    empresa = _contexto_empresa()
+
     demo = get_demo_module()
     bind_user_session(session["email"], session.get("rol") or "")
     if not demo.puede_acceder_modulo("Compras"):
@@ -111,7 +220,10 @@ def pagina():
             "lector_compras/form.html",
             acceso=False,
             sin_permiso=True,
+            error=error,
+            aviso=aviso,
             enlace=url_lector_publico(),
+            **empresa,
         )
 
     conn = demo.conectar_db()
@@ -145,5 +257,6 @@ def pagina():
         error=error,
         aviso=aviso,
         enlace=url_lector_publico(),
+        **empresa,
         **ctx,
     )

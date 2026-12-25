@@ -22,6 +22,25 @@
     {% if error %}<div class="alert alert-danger py-2">{{ error }}</div>{% endif %}
     {% if aviso %}<div class="alert alert-success py-2">{{ aviso }}</div>{% endif %}
 
+    {% if not acceso %}
+    <div class="mb-3">
+      <p class="small mb-1">Empresa: <strong>{{ empresa_actual }}</strong></p>
+      {% if usuario_email %}<p class="small text-muted mb-2">{{ usuario_email }}</p>{% endif %}
+      {% if empresas_cambio %}
+      <form method="post" class="salida-petroleo-form">
+        <input type="hidden" name="action" value="cambiar_empresa">
+        <label class="form-label" for="tenant_slug">Cambiar empresa</label>
+        <select id="tenant_slug" name="tenant_slug" class="form-select" required>
+          {% for op in empresas_cambio %}
+          <option value="{{ op.slug }}">{{ op.nombre }}</option>
+          {% endfor %}
+        </select>
+        <button type="submit" class="btn btn-outline-primary w-100 mt-2">Cambiar empresa</button>
+      </form>
+      {% endif %}
+    </div>
+    {% endif %}
+
     {% if acceso %}
       {% if pendiente %}
       <form method="post" class="salida-petroleo-form">
