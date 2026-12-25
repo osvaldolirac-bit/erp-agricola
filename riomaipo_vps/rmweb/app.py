@@ -245,15 +245,19 @@ def _comercial_session_idle():
     endpoint = request.endpoint or ""
     if endpoint in {"login", "logout", "master_entry", "static", "favicon"}:
         return None
+    compra_link = endpoint == "compra_link" or (request.path or "").startswith("/compra-link")
     now = time.time()
     try:
         last = float(session.get("last_activity") or now)
     except (TypeError, ValueError):
         last = now
-    if (now - last) > SESSION_IDLE_SECONDS:
+    limite = 600 if compra_link else SESSION_IDLE_SECONDS
+    if (now - last) > limite:
         session.clear()
         if endpoint in {"session_status", "session_continue"} or (request.path or "").startswith("/api/"):
             return {"ok": False, "error": "session_expired"}, 401
+        if compra_link:
+            return redirect(url_for("compra_link", inactividad=1))
         return redirect(url_for("login"))
     if endpoint == "session_continue":
         session["last_activity"] = now
@@ -2083,17 +2087,27 @@ def _admin_redirect(tab: str = "empresa"):
 @login_required
 def admin():
     tab = request.args.get("tab") or "empresa"
-    if tab not in ("empresa", "parametros", "centros"):
+    if tab not in ("empresa", "parametros", "centros", "api"):
+        tab = "empresa"
+    if tab == "api" and not _is_admin():
         tab = "empresa"
     db = core.conn()
     empresa = db.execute("SELECT * FROM empresa WHERE id=1").fetchone()
     params = db.execute(
         """
         SELECT clave, nombre, valor, unidad FROM parametros
-        WHERE clave != 'auth_seed'
+        WHERE clave != 'auth_seed' AND clave != 'gemini_api_key_compras'
         ORDER BY nombre
         """
     ).fetchall()
+    api_gemini_guardada = False
+    api_gemini_final = ""
+    if tab == "api":
+        from rmweb.compra_link import contexto_admin_api
+
+        api_ctx = contexto_admin_api(db)
+        api_gemini_guardada = bool(api_ctx.get("api_gemini_guardada"))
+        api_gemini_final = api_ctx.get("api_gemini_final") or ""
     centros = []
     rubros = []
     rubros_uso = {}
@@ -2119,6 +2133,8 @@ def admin():
         centros=centros,
         rubros=rubros,
         rubros_uso=rubros_uso,
+        api_gemini_guardada=api_gemini_guardada,
+        api_gemini_final=api_gemini_final,
         is_admin=_is_admin(),
         puede_cambiar_clave=puede_cambiar_clave,
         es_demo=(slug == "comercial-demo"),
@@ -2521,7 +2537,7 @@ def admin_empresa():
 def admin_parametro():
     clave = (request.form.get("clave") or "").strip()
     valor = (request.form.get("valor") or "").strip()
-    if not clave or clave == "auth_seed":
+    if not clave or clave in {"auth_seed", "gemini_api_key_compras"}:
         flash("Parámetro no válido", "danger")
         return _admin_redirect("parametros")
     db = core.conn()
@@ -2587,6 +2603,10 @@ from rmweb.ml_views import register_ml_routes
 register_ops_routes(app, login_required)
 register_oc_routes(app, login_required)
 register_ml_routes(app, login_required)
+
+from rmweb.compra_link import register_compra_link_routes
+
+register_compra_link_routes(app, login_required)
 
 
 def create_app():
