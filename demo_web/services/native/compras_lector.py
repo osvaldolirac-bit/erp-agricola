@@ -377,6 +377,30 @@ def _fecha_iso(valor) -> str:
     return ""
 
 
+def _completar_montos(neto, iva, total, lineas: list[dict]):
+    """Completa el monto que falte cuando los otros dos ya están leídos."""
+    if neto is None and lineas:
+        suma = 0.0
+        completo = True
+        for ln in lineas:
+            if ln.get("total") is not None:
+                suma += float(ln["total"])
+            elif ln.get("precio_unitario") is not None and ln.get("cantidad"):
+                suma += float(ln["precio_unitario"]) * float(ln["cantidad"])
+            else:
+                completo = False
+                break
+        if completo and suma > 0:
+            neto = round(suma, 2)
+    if neto is not None and iva is not None and total is None:
+        total = round(float(neto) + float(iva), 2)
+    elif neto is not None and total is not None and iva is None:
+        iva = round(float(total) - float(neto), 2)
+    elif iva is not None and total is not None and neto is None:
+        neto = round(float(total) - float(iva), 2)
+    return neto, iva, total
+
+
 def _num(valor):
     if valor is None or valor == "":
         return None
@@ -413,6 +437,12 @@ def normalizar_lectura(data: dict) -> dict:
                 "total": _num(ln.get("total")),
             }
         )
+    neto, iva, total = _completar_montos(
+        _num(data.get("neto")),
+        _num(data.get("iva")),
+        _num(data.get("total")),
+        lineas,
+    )
     return {
         "tipo_documento": codigo,
         "numero": str(data.get("numero") or "").strip(),
@@ -422,9 +452,9 @@ def normalizar_lectura(data: dict) -> dict:
         "rut_proveedor": str(data.get("rut_proveedor") or "").strip(),
         "razon_social_comprador": str(data.get("razon_social_comprador") or "").strip(),
         "rut_comprador": str(data.get("rut_comprador") or "").strip(),
-        "neto": _num(data.get("neto")),
-        "iva": _num(data.get("iva")),
-        "total": _num(data.get("total")),
+        "neto": neto,
+        "iva": iva,
+        "total": total,
         "litros": _num(data.get("litros")),
         "tipo_compra": tipo,
         "concepto": str(data.get("concepto") or "").strip(),
@@ -759,24 +789,27 @@ def _payload_formulario() -> list[list[str]]:
 
 
 def _monto_formulario(tipo: str) -> float:
-    if tipo == "insumos":
-        try:
-            n = int(request.form.get("n_lineas") or 0)
-        except ValueError:
-            n = 0
-        neto = 0.0
-        for i in range(n):
-            try:
-                cant = float(request.form.get(f"linea_cant_{i}") or 0)
-                precio = float(request.form.get(f"linea_neto_{i}") or 0)
-            except ValueError:
-                continue
-            neto += cant * precio
-        return round(neto * 1.19, 2)
     try:
-        return float(request.form.get("monto") or 0)
+        total = float(request.form.get("monto") or request.form.get("total") or 0)
     except ValueError:
+        total = 0.0
+    if total > 0:
+        return total
+    if tipo != "insumos":
         return 0.0
+    try:
+        n = int(request.form.get("n_lineas") or 0)
+    except ValueError:
+        n = 0
+    neto = 0.0
+    for i in range(n):
+        try:
+            cant = float(request.form.get(f"linea_cant_{i}") or 0)
+            precio = float(request.form.get(f"linea_neto_{i}") or 0)
+        except ValueError:
+            continue
+        neto += cant * precio
+    return round(neto * 1.19, 2)
 
 
 def _resumen_formulario(demo, tipo: str) -> str:
@@ -923,6 +956,12 @@ def validar_para_pendiente(demo, conn) -> dict | None:
             "ok": False,
             "msg": cliente.get("alerta") or "El cliente del documento no corresponde. Confirme si quiere seguir.",
         }
+    try:
+        total = float(request.form.get("monto") or request.form.get("total") or 0)
+    except ValueError:
+        return {"ok": False, "msg": "Total inválido."}
+    if total <= 0:
+        return {"ok": False, "msg": "El total debe ser mayor a cero."}
     if tipo == "insumos":
         prep = preparar_guardado(demo, conn)
         from demo_web.services.native.compras import _clear_car
