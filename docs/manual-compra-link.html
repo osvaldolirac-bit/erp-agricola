@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <title>Manual de Compra Link</title>
+  <style>
+    @page {
+      size: A4;
+      margin: 16mm 14mm 18mm;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      color: #1f2933;
+      font-family: "Liberation Sans", "Noto Sans", sans-serif;
+      font-size: 11pt;
+      line-height: 1.45;
+    }
+    h1, h2, h3 { color: #1b5e20; line-height: 1.2; page-break-after: avoid; }
+    h1 { font-size: 26pt; margin: 0 0 8px; }
+    h2 { font-size: 15pt; margin: 22px 0 8px; border-bottom: 2px solid #c8e6c9; padding-bottom: 4px; }
+    h3 { font-size: 12pt; margin: 14px 0 6px; }
+    p { margin: 0 0 8px; }
+    ul, ol { margin: 0 0 10px; padding-left: 20px; }
+    li { margin: 0 0 4px; }
+    a { color: #1b5e20; }
+    .cover {
+      page-break-after: always;
+      min-height: 250mm;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+    .brand {
+      background: #1b5e20;
+      color: white;
+      padding: 22px 24px;
+      border-radius: 12px;
+    }
+    .brand p { margin: 6px 0 0; color: #e8f5e9; }
+    .cover h1 { color: white; }
+    .lead { font-size: 13pt; margin-top: 18px; }
+    .meta { color: #52606d; font-size: 10pt; }
+    .box {
+      border: 1px solid #c8e6c9;
+      background: #f4faf4;
+      border-radius: 8px;
+      padding: 10px 12px;
+      margin: 10px 0 12px;
+      page-break-inside: avoid;
+    }
+    .warn {
+      border-color: #ffe082;
+      background: #fff8e1;
+    }
+    .note {
+      border-color: #bbdefb;
+      background: #e3f2fd;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 8px 0 12px;
+      font-size: 10pt;
+      page-break-inside: avoid;
+    }
+    th, td {
+      border: 1px solid #d9e2ec;
+      padding: 6px 8px;
+      text-align: left;
+      vertical-align: top;
+    }
+    th { background: #e8f5e9; }
+    figure {
+      margin: 10px 0 14px;
+      page-break-inside: avoid;
+    }
+    figcaption {
+      color: #52606d;
+      font-size: 9pt;
+      margin-top: 4px;
+    }
+    .phones {
+      display: flex;
+      gap: 14px;
+      align-items: flex-start;
+      page-break-inside: avoid;
+      break-inside: avoid;
+    }
+    .phones img {
+      width: 42%;
+      height: auto;
+      border: 1px solid #d9e2ec;
+      border-radius: 8px;
+    }
+    img.desk {
+      width: 100%;
+      max-width: 100%;
+      border: 1px solid #d9e2ec;
+      border-radius: 8px;
+    }
+    img.phone {
+      width: 46%;
+      height: auto;
+      border: 1px solid #d9e2ec;
+      border-radius: 8px;
+    }
+    .pair {
+      display: flex;
+      gap: 12px;
+      align-items: flex-start;
+      page-break-inside: avoid;
+      break-inside: avoid;
+    }
+    .pair img {
+      width: 46%;
+      height: auto;
+      border: 1px solid #d9e2ec;
+      border-radius: 8px;
+    }
+    .indice { margin-top: 18px; }
+    .indice li { margin-bottom: 3px; }
+    .step {
+      display: inline-block;
+      background: #1b5e20;
+      color: white;
+      border-radius: 999px;
+      width: 22px;
+      height: 22px;
+      text-align: center;
+      line-height: 22px;
+      font-size: 10pt;
+      margin-right: 6px;
+    }
+    .footer-note { margin-top: 18px; color: #52606d; font-size: 9.5pt; }
+  </style>
+</head>
+<body>
+  <section class="cover">
+    <div>
+      <div class="brand">
+        <p>ERP Agrícola · ERP Master</p>
+        <h1>Manual de Compra Link</h1>
+        <p>Registrar boletas y facturas desde el celular</p>
+      </div>
+      <p class="lead">Compra Link lee una foto o un PDF, deja la compra pendiente y un administrador la autoriza en Compras. Hasta entonces no mueve stock, estanque, centros de costo ni Tesorería.</p>
+      <div class="box">
+        <p><b>Enlace:</b> <a href="https://erpmaster.cl/agricola/lector-compras">https://erpmaster.cl/agricola/lector-compras</a></p>
+        <p>También se copia en <b>Compras → COMPRA LINK</b>.</p>
+      </div>
+      <div class="indice">
+        <h2>Contenido</h2>
+        <ol>
+          <li>Para qué sirve</li>
+          <li>Antes de usarlo</li>
+          <li>Entrar desde el celular</li>
+          <li>Cambiar de empresa y salir</li>
+          <li>Leer el documento</li>
+          <li>Revisar antes de enviar</li>
+          <li>Proveedor y cliente</li>
+          <li>Enviar para autorización</li>
+          <li>Autorizar o rechazar</li>
+          <li>Correos</li>
+          <li>Historial</li>
+          <li>Si algo no calza</li>
+          <li>Resumen</li>
+        </ol>
+      </div>
+    </div>
+    <p class="meta">Versión del 25 de diciembre de 2026 · La Concepción, El Espino y DEMO Agrícola</p>
+  </section>
+
+  <h2>1. Para qué sirve</h2>
+  <p>Compra Link es la página del celular para enviar una boleta o una factura. No entra al inicio del ERP. La persona fotografía el documento o elige una foto o un PDF, revisa los datos y los envía.</p>
+  <p>La compra queda pendiente. Un administrador la revisa en Compras y la autoriza o la rechaza. El ingreso normal de Compras sigue guardando altiro.</p>
+  <table>
+    <tr><th>Quién</th><th>Qué hace</th></tr>
+    <tr><td>Usuario con acceso a Compras</td><td>Entra a Compra Link, lee el documento y lo envía.</td></tr>
+    <tr><td>Administrador</td><td>Guarda la clave de Gemini, autoriza o rechaza, y ve el historial.</td></tr>
+    <tr><td>Usuario sin acceso a Compras</td><td>No puede usar Compra Link.</td></tr>
+  </table>
+
+  <h2>2. Antes de usarlo</h2>
+  <p>Cada empresa guarda su propia clave de Gemini. El administrador la pega en <b>Compras → CONFIGURACIÓN</b>. Después de guardarla, la clave no se vuelve a mostrar completa.</p>
+  <div class="warn box">
+    <p>Si falta la clave, Compra Link muestra el aviso y no deja abrir la cámara. Pídale al administrador que la guarde en Configuración.</p>
+  </div>
+  <p>El usuario entra con el mismo correo y la misma clave del ERP. Solo aparecen las empresas donde existe ese correo.</p>
+
+  <h2>3. Entrar desde el celular</h2>
+  <ol>
+    <li>Abra <b>https://erpmaster.cl/agricola/lector-compras</b>.</li>
+    <li>Escriba el correo y la clave del ERP.</li>
+    <li>Si el correo está en más de una empresa, elija la empresa y pulse <b>Entrar</b>.</li>
+  </ol>
+  <p>Puede agregar la página a la pantalla de inicio del celular. El ícono se llama Compra Link.</p>
+  <div class="phones" style="page-break-before: always;">
+    <figure>
+      <img src="manual-compra-link/compra-link-celular.png" alt="Ingreso de Compra Link">
+      <figcaption>La primera vez pide el correo y la clave del ERP.</figcaption>
+    </figure>
+    <figure>
+      <img src="manual-compra-link/compra-link-fotos-pdf.png" alt="Compra Link ya dentro">
+      <figcaption>Después de entrar se ve la empresa, Cambiar empresa, Salir y los dos botones de lectura.</figcaption>
+    </figure>
+  </div>
+
+  <h2>4. Cambiar de empresa y salir</h2>
+  <p><b>Cambiar empresa</b> muestra solo las empresas de ese correo. El cambio se queda en Compra Link. No abre el menú del ERP.</p>
+  <p><b>Salir</b> cierra la sesión y vuelve al ingreso de Compra Link.</p>
+  <p>Si la página queda 10 minutos sin uso, la sesión se cierra sola. Mientras se usa la página, el tiempo se renueva. Mientras se lee un documento, esos 10 minutos no corren.</p>
+  <figure>
+    <img class="phone" src="manual-compra-link/compra_link_boton_salir.png" alt="Botón Salir en Compra Link">
+    <figcaption>Salir cierra la sesión de Compra Link.</figcaption>
+  </figure>
+
+  <h2>5. Leer el documento</h2>
+  <p>Hay dos botones:</p>
+  <ul>
+    <li><b>Abrir cámara</b> toma la foto en el momento.</li>
+    <li><b>Abrir fotos o PDF</b> elige una foto de la galería o un archivo PDF.</li>
+  </ul>
+  <p>La foto debe mostrar el documento completo: proveedor, cliente, número, fechas, neto, IVA y total. Si el documento está cortado, borroso o mal leído, la revisión muestra las dudas. Corrija los datos antes de enviar. Si no se leyó el proveedor, vuelva a sacar la foto.</p>
+  <div class="note box">
+    <p>Mientras dice <b>Leyendo el documento…</b>, espere. No cierre la página.</p>
+  </div>
+
+  <h2>6. Revisar antes de enviar</h2>
+  <p>La lectura completa lo que puede. Usted revisa y corrige:</p>
+  <ul>
+    <li>Tipo de compra: gastos varios, insumos de bodega o petróleo.</li>
+    <li>Tipo de documento: factura (33) o boleta (39).</li>
+    <li>Número, emisión y vencimiento. El vencimiento sale del documento y no copia la emisión.</li>
+    <li>Razón social y concepto.</li>
+    <li>Neto, IVA y total. Si falta uno de los tres y los otros dos están leídos, se completa.</li>
+  </ul>
+  <div class="pair">
+    <figure>
+      <img src="manual-compra-link/revision-datos.png" alt="Revisión de los datos leídos">
+      <figcaption>Revise tipo, número, proveedor y fechas.</figcaption>
+    </figure>
+    <figure>
+      <img src="manual-compra-link/revision-montos.png" alt="Revisión de neto, IVA y total">
+      <figcaption>Neto, IVA y total. En insumos el precio de cada línea es neto unitario.</figcaption>
+    </figure>
+  </div>
+
+  <h3>Gastos varios</h3>
+  <p>Elija el tipo de gasto, si imputa bruto o neto, y los centros de costo. Sin centro de costo no se puede enviar.</p>
+
+  <h3>Insumos de bodega</h3>
+  <p>No pide centro de costo. Revise producto, cantidad, unidad y neto unitario. El stock y el precio medio suben cuando el administrador autoriza.</p>
+
+  <h3>Petróleo</h3>
+  <p>No pide centro de costo. Confirme litros, neto, IVA y total. El estanque se carga cuando el administrador autoriza.</p>
+
+  <h2>7. Proveedor y cliente</h2>
+  <p>Si el proveedor ya está en la base, el nombre queda fijo. No hay que elegirlo de una lista.</p>
+  <p>Si el proveedor no está, Compra Link pregunta si se crea con el nombre y el RUT del documento. Cualquier usuario de Compra Link puede crearlo y después enviar la compra. Hasta crearlo, el botón de envío queda deshabilitado.</p>
+  <figure>
+    <img class="phone" src="manual-compra-link/crear-proveedor.png" alt="Crear proveedor desde el documento">
+    <figcaption>Si el proveedor no está en la base, se crea con el nombre y el RUT leídos.</figcaption>
+  </figure>
+  <p>Si el cliente del documento no corresponde a la empresa abierta, aparece una alerta. Para seguir, marque <b>Sí, seguir con la compra</b>.</p>
+  <div class="warn box">
+    <p>Revise la empresa antes de seguir. Un documento de La Concepción no debe imputarse en El Espino, y al revés, salvo que usted confirme que corresponde.</p>
+  </div>
+
+  <h2>8. Enviar para autorización</h2>
+  <p>Pulse <b>Enviar para autorización</b>. La compra queda pendiente con un código, por ejemplo COM-0001.</p>
+  <ul>
+    <li>No imputa stock, estanque, centro de costo ni Tesorería.</li>
+    <li>El menú de <b>Compras</b> muestra el número de documentos pendientes.</li>
+    <li>Llega un correo de alerta con el servidor de correo de esa empresa.</li>
+  </ul>
+  <p>Si el mismo documento del mismo proveedor ya está pendiente o ya está en Compras, el envío se detiene y avisa.</p>
+  <figure>
+    <img class="desk" src="manual-compra-link/compras_historial_compra_link.png" alt="Número de pendientes en el menú Compras">
+    <figcaption>Cuando hay un documento por autorizar, Compras muestra el número en el menú.</figcaption>
+  </figure>
+
+  <h2>9. Autorizar o rechazar</h2>
+  <p>El administrador entra a <b>Compras → COMPRA LINK</b>. Ahí está el enlace para copiar y la lista de pendientes.</p>
+  <ul>
+    <li><b>Autorizar</b> imputa la compra con las mismas reglas de Ingreso y envía el correo de autorización.</li>
+    <li><b>Rechazar</b> deja el registro rechazado y no imputa nada.</li>
+  </ul>
+  <p>Solo el administrador puede autorizar o rechazar. Un usuario en solo lectura no puede hacerlo.</p>
+  <figure>
+    <img class="desk" src="manual-compra-link/compra-link-compras.png" alt="Pendiente de autorización en Compras">
+    <figcaption>En COMPRA LINK el administrador autoriza o rechaza el documento pendiente.</figcaption>
+  </figure>
+
+  <h2>10. Correos</h2>
+  <p>Salen dos correos, ambos con el servidor de correo de la empresa abierta:</p>
+  <table>
+    <tr><th>Cuándo</th><th>Qué avisa</th></tr>
+    <tr><td>Al enviar la compra</td><td>Quedó pendiente y un administrador debe autorizarla.</td></tr>
+    <tr><td>Al autorizar</td><td>La compra quedó imputada, con quién la envió y quién la autorizó.</td></tr>
+  </table>
+  <p>Llegan al correo receptor configurado en el servidor de esa empresa y a sus administradores. El asunto nombra la empresa.</p>
+
+  <h2>11. Historial</h2>
+  <p>En <b>Compras → HISTORIAL</b> la columna <b>Compra Link</b> indica el origen:</p>
+  <ul>
+    <li><b>Sí</b> y el usuario, si el documento se imputó desde Compra Link.</li>
+    <li><b>—</b> si se ingresó directo en Compras.</li>
+  </ul>
+  <p>El PDF del historial también incluye esa columna.</p>
+  <figure>
+    <img class="desk" src="manual-compra-link/compras_historial_columna_compra_link.png" alt="Historial con la columna Compra Link">
+    <figcaption>El historial muestra si la compra vino de Compra Link y qué usuario la envió.</figcaption>
+  </figure>
+
+  <h2>12. Si algo no calza</h2>
+  <table>
+    <tr><th>Qué ve</th><th>Qué hacer</th></tr>
+    <tr><td>Falta la clave de Gemini</td><td>El administrador la guarda en Compras → Configuración.</td></tr>
+    <tr><td>No se pudo leer el documento</td><td>Vuelva a tomar la foto, con el documento completo y con luz.</td></tr>
+    <tr><td>Hay dudas en la lectura</td><td>Corrija los campos antes de enviar.</td></tr>
+    <tr><td>No se leyó el proveedor</td><td>Vuelva a sacar la foto. Sin proveedor no se envía.</td></tr>
+    <tr><td>El proveedor no está en la base</td><td>Créelo con el nombre y el RUT del documento, y después envíe.</td></tr>
+    <tr><td>El cliente no corresponde a la empresa</td><td>Cambie de empresa o marque que quiere seguir.</td></tr>
+    <tr><td>El documento ya está pendiente o ya está en Compras</td><td>No lo vuelva a enviar. Revise Compra Link o el historial.</td></tr>
+    <tr><td>La sesión se cerró</td><td>Pasaron 10 minutos sin uso, o pulsó Salir. Entre de nuevo.</td></tr>
+    <tr><td>Su usuario no tiene acceso a Compras</td><td>Pídale al administrador que le asigne el módulo.</td></tr>
+  </table>
+
+  <h2 style="page-break-before: auto;">13. Resumen</h2>
+  <div class="box">
+  <ol>
+    <li>El administrador guarda la clave de Gemini de esa empresa.</li>
+    <li>El usuario abre el enlace, entra y elige la empresa.</li>
+    <li>Toma la foto o abre el PDF y revisa los datos.</li>
+    <li>Envía. La compra queda pendiente y llega el correo.</li>
+    <li>El administrador autoriza. La compra se imputa, llega el segundo correo y el historial marca Compra Link.</li>
+  </ol>
+  <p class="footer-note">El ingreso directo en Compras → INGRESO no pasa por esta autorización. Compra Link es el camino del celular.</p>
+  </div>
+</body>
+</html>
