@@ -1,7 +1,8 @@
-"""Enlace de campo del lector de compras.
+"""Compra Link: enlace de campo para registrar boletas y facturas.
 
 Abre una página propia, como riego o petróleo. No pasa por el inicio del ERP.
 La primera vez pide la clave del ERP en esta misma página.
+La compra queda pendiente hasta que un administrador la autoriza.
 """
 from __future__ import annotations
 
@@ -22,9 +23,8 @@ from demo_web.services.native.compras_lector import (
     contexto_lector,
     guardar_clave,
     leer_foto,
-    limpiar_lectura,
     manifest_lector,
-    preparar_guardado,
+    registrar_pendiente,
     url_lector_publico,
 )
 
@@ -71,21 +71,7 @@ def _entrar() -> str | None:
 
 
 def _guardar_lectura(demo, conn) -> dict:
-    from demo_web.services.native import compras as compras_mod
-
-    if demo.es_solo_lectura():
-        return {"ok": False, "msg": "Modo solo lectura: no puede guardar compras."}
-    tipo = (request.form.get("tipo_compra") or "gastos").strip()
-    if tipo == "insumos":
-        prep = preparar_guardado(demo, conn)
-        result = prep if prep and not prep.get("ok") else compras_mod._post_save_agro(demo, conn)
-    elif tipo == "petroleo":
-        result = compras_mod._post_save_petroleo(demo, conn)
-    else:
-        result = compras_mod._post_save_gastos(demo, conn)
-    if result and result.get("ok"):
-        limpiar_lectura()
-    return result
+    return registrar_pendiente(demo, conn)
 
 
 @bp.route("/lector-compras", methods=["GET", "POST"])

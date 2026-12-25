@@ -1,7 +1,7 @@
 """Lector de boletas y facturas para Compras.
 
 La foto se lee con Gemini. La clave queda en schema_meta del tenant.
-El guardado reutiliza el ingreso actual de gastos, insumos y petróleo.
+Compra Link deja la compra pendiente hasta que un administrador la autoriza.
 """
 from __future__ import annotations
 
@@ -100,7 +100,7 @@ def secciones_para(admin: bool) -> list[tuple[str, str]]:
         ("historial", "HISTORIAL"),
         ("ingreso", "INGRESO"),
         ("caja", "CAJA CHICA"),
-        ("lector", "LECTOR"),
+        ("lector", "COMPRA LINK"),
     ]
     if admin:
         secs.append(("config", "CONFIGURACIÓN"))
@@ -236,6 +236,9 @@ def contexto_lector(demo, conn) -> dict:
         "hoy": hoy_demo(demo).isoformat(),
         "tipos_documento_lector": (("33", "Factura (33)"), ("39", "Boleta (39)")),
         "es_admin": bool(demo.es_admin()) and not bool(demo.es_solo_lectura()),
+        "compra_link_registros": listar_registros(conn),
+        "compra_link_pendientes": contar_pendientes(conn),
+        "compra_link_puede_autorizar": bool(demo.es_admin()) and not bool(demo.es_solo_lectura()),
     }
 
 
@@ -500,8 +503,8 @@ def url_lector_publico() -> str:
 
 def manifest_lector(start_url: str, icon_url: str) -> dict:
     return {
-        "name": "Lector de compras",
-        "short_name": "Lector",
+        "name": "Compra Link",
+        "short_name": "Compra Link",
         "start_url": start_url,
         "scope": start_url.split("?")[0],
         "display": "standalone",
@@ -518,3 +521,487 @@ SW_LECTOR = """self.addEventListener('install', (e) => self.skipWaiting());
 self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
 self.addEventListener('fetch', () => {});
 """
+
+
+def migrar_tabla(conn) -> None:
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS compras_link (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            codigo TEXT UNIQUE NOT NULL,
+            creado_en TEXT NOT NULL,
+            usuario TEXT NOT NULL,
+            estado TEXT NOT NULL DEFAULT 'pendiente',
+            tipo_compra TEXT,
+            nro_doc TEXT,
+            proveedor TEXT,
+            monto REAL,
+            litros REAL,
+            concepto TEXT,
+            razon_social TEXT,
+            resumen TEXT,
+            payload TEXT NOT NULL,
+            autorizado_por TEXT,
+            autorizado_en TEXT,
+            rechazado_por TEXT,
+            rechazado_en TEXT,
+            rechazo_motivo TEXT
+        )"""
+    )
+    conn.commit()
+
+
+def _siguiente_codigo(conn) -> str:
+    row = conn.execute(
+        "SELECT codigo FROM compras_link WHERE codigo LIKE 'COM-%' ORDER BY id DESC LIMIT 1"
+    ).fetchone()
+    n = 0
+    if row and row[0]:
+        try:
+            n = int(str(row[0]).split("-", 1)[1])
+        except (IndexError, ValueError):
+            n = 0
+    return f"COM-{n + 1:04d}"
+
+
+def _payload_formulario() -> list[list[str]]:
+    pares = []
+    for clave in request.form:
+        if clave == "action":
+            continue
+        for valor in request.form.getlist(clave):
+            pares.append([clave, valor])
+    return pares
+
+
+def _monto_formulario(tipo: str) -> float:
+    if tipo == "insumos":
+        try:
+            n = int(request.form.get("n_lineas") or 0)
+        except ValueError:
+            n = 0
+        neto = 0.0
+        for i in range(n):
+            try:
+                cant = float(request.form.get(f"linea_cant_{i}") or 0)
+                precio = float(request.form.get(f"linea_neto_{i}") or 0)
+            except ValueError:
+                continue
+            neto += cant * precio
+        return round(neto * 1.19, 2)
+    try:
+        return float(request.form.get("monto") or 0)
+    except ValueError:
+        return 0.0
+
+
+def _resumen_formulario(demo, tipo: str) -> str:
+    if tipo == "gastos":
+        from demo_web.services.tenant_scope import centros_costo
+
+        ccs = [c for c in centros_costo(demo) if request.form.get(f"cc_{c}") == "1"]
+        imputa = (request.form.get("imputacion") or "").strip()
+        partes = []
+        if ccs:
+            partes.append(", ".join(ccs))
+        if imputa:
+            partes.append("imputa " + imputa)
+        return " · ".join(partes)
+    if tipo == "petroleo":
+        return f"{request.form.get('litros') or '0'} L"
+    try:
+        n = int(request.form.get("n_lineas") or 0)
+    except ValueError:
+        n = 0
+    nombres = []
+    for i in range(n):
+        nombre = (request.form.get(f"linea_nombre_{i}") or "").strip()
+        if nombre:
+            nombres.append(nombre)
+    return ", ".join(nombres)
+
+
+def validar_para_pendiente(demo, conn) -> dict | None:
+    """Revisa el formulario sin imputar stock, estanque, CC ni Tesorería."""
+    tipo = (request.form.get("tipo_compra") or "gastos").strip()
+    if tipo not in {"gastos", "insumos", "petroleo"}:
+        tipo = "gastos"
+    prov = (request.form.get("proveedor") or "").strip()
+    nro = (request.form.get("nro_doc") or "").strip()
+    if not prov:
+        return {"ok": False, "msg": "El proveedor es obligatorio."}
+    if not nro:
+        return {"ok": False, "msg": "Ingrese el número de documento."}
+    if tipo == "insumos":
+        prep = preparar_guardado(demo, conn)
+        from demo_web.services.native.compras import _clear_car
+
+        _clear_car()
+        if prep and not prep.get("ok"):
+            return prep
+    elif tipo == "petroleo":
+        try:
+            litros = float(request.form.get("litros") or 0)
+            monto = float(request.form.get("monto") or 0)
+        except ValueError:
+            return {"ok": False, "msg": "Litros o monto inválidos."}
+        if monto <= 0:
+            return {"ok": False, "msg": "El total debe ser mayor a cero."}
+        if litros <= 0:
+            return {"ok": False, "msg": "Ingrese los litros cargados al estanque."}
+    else:
+        from demo_web.services.tenant_scope import centros_costo
+
+        try:
+            monto = float(request.form.get("monto") or 0)
+        except ValueError:
+            return {"ok": False, "msg": "Monto inválido."}
+        if monto <= 0:
+            return {"ok": False, "msg": "El monto debe ser mayor a cero."}
+        if not [c for c in centros_costo(demo) if request.form.get(f"cc_{c}") == "1"]:
+            return {"ok": False, "msg": "Seleccione al menos un centro de costo."}
+        if (request.form.get("imputacion") or "").strip().lower() not in {"bruto", "neto"}:
+            return {"ok": False, "msg": "Elija Imputa bruto o Imputa neto."}
+    migrar_tabla(conn)
+    dup = conn.execute(
+        """SELECT codigo FROM compras_link
+           WHERE estado='pendiente' AND nro_doc=? AND proveedor=?
+           ORDER BY id DESC LIMIT 1""",
+        (nro, prov),
+    ).fetchone()
+    if dup:
+        return {
+            "ok": False,
+            "msg": f"El documento {nro} de {prov} ya está pendiente en {dup[0]}.",
+        }
+    ya = conn.execute(
+        """SELECT 1 FROM facturas
+           WHERE nro_documento=? AND proveedor=? LIMIT 1""",
+        (nro, prov),
+    ).fetchone()
+    if ya:
+        return {"ok": False, "msg": f"El documento {nro} de {prov} ya está en Compras."}
+    return None
+
+
+def _destinatarios_alerta(conn, usuario: str) -> list[str]:
+    dest = []
+    try:
+        rows = conn.execute(
+            "SELECT email FROM usuarios WHERE LOWER(COALESCE(rol, ''))='admin' ORDER BY email"
+        ).fetchall()
+        dest = [str(r[0]).strip() for r in rows if r and r[0]]
+    except Exception:
+        dest = []
+    usuario = (usuario or "").strip().lower()
+    dest = [d for d in dest if d.lower() != usuario]
+    if dest:
+        return dest
+    from demo_web.services.demo_loader import get_demo_module
+
+    demo = get_demo_module()
+    conf = demo._conf_smtp_prod() if hasattr(demo, "_conf_smtp_prod") else None
+    receptor = str((conf or {}).get("receptor_admin") or "").strip()
+    if receptor and receptor.lower() != usuario:
+        return [receptor]
+    return []
+
+
+def enviar_alerta(conn, registro: dict) -> bool:
+    from demo_web.services.demo_loader import get_demo_module
+
+    demo = get_demo_module()
+    if not hasattr(demo, "_enviar_correo_html"):
+        return False
+    try:
+        from erp_correo_html import html_esc, plantilla_correo_html
+    except Exception:
+        return False
+    dest = _destinatarios_alerta(conn, registro.get("usuario") or "")
+    if not dest:
+        return False
+    codigo = registro.get("codigo") or ""
+    interior = f"""
+        <p style="color:#1F2933;line-height:1.55;margin:0 0 12px;">
+          Se registró una compra desde <b>Compra Link</b>. Un administrador debe
+          <b>autorizarla</b> en Compras → Compra Link para imputarla.
+        </p>
+        <div style="background:#E8F5E9;border:1px solid #A5D6A7;border-radius:10px;padding:16px 18px;">
+          <p style="margin:6px 0;"><b>Código:</b> {html_esc(codigo)}</p>
+          <p style="margin:6px 0;"><b>Usuario:</b> {html_esc(registro.get('usuario', ''))}</p>
+          <p style="margin:6px 0;"><b>Tipo:</b> {html_esc(registro.get('tipo_txt', ''))}</p>
+          <p style="margin:6px 0;"><b>Documento:</b> {html_esc(registro.get('nro_doc', ''))}</p>
+          <p style="margin:6px 0;"><b>Proveedor:</b> {html_esc(registro.get('proveedor', ''))}</p>
+          <p style="margin:6px 0;"><b>Monto:</b> {html_esc(registro.get('monto_txt', ''))}</p>
+          <p style="margin:6px 0;"><b>Detalle:</b> {html_esc(registro.get('resumen', ''))}</p>
+        </div>
+    """
+    nombre = str(getattr(demo, "NOMBRE_ERP", None) or "ERP Agrícola")
+    cuerpo = plantilla_correo_html(
+        "vencimiento",
+        f"{codigo} — Compra Link",
+        interior,
+        nombre_erp=nombre,
+        pie="Registro vía Compra Link. Pendiente de autorización. Todavía no imputa.",
+    )
+    asunto = f"{codigo} | Compra Link | {registro.get('proveedor', '')[:30]}"
+    return bool(demo._enviar_correo_html(asunto, cuerpo, dest))
+
+
+def registrar_pendiente(demo, conn) -> dict:
+    if demo.es_solo_lectura():
+        return {"ok": False, "msg": "Modo solo lectura: no puede guardar compras."}
+    error = validar_para_pendiente(demo, conn)
+    if error:
+        return error
+    tipo = (request.form.get("tipo_compra") or "gastos").strip()
+    if tipo not in {"gastos", "insumos", "petroleo"}:
+        tipo = "gastos"
+    usuario = (session.get("email") or "").strip() or "usuario"
+    fh = demo.hora_chile().strftime("%Y-%m-%d %H:%M:%S")
+    nro = (request.form.get("nro_doc") or "").strip()
+    prov = (request.form.get("proveedor") or "").strip()
+    monto = _monto_formulario(tipo)
+    try:
+        litros = float(request.form.get("litros") or 0)
+    except ValueError:
+        litros = 0.0
+    resumen = _resumen_formulario(demo, tipo)
+    payload = json.dumps(_payload_formulario(), ensure_ascii=False)
+    migrar_tabla(conn)
+    conn.execute("BEGIN IMMEDIATE")
+    codigo = _siguiente_codigo(conn)
+    conn.execute(
+        """INSERT INTO compras_link
+           (codigo, creado_en, usuario, estado, tipo_compra, nro_doc, proveedor,
+            monto, litros, concepto, razon_social, resumen, payload)
+           VALUES (?,?,?,'pendiente',?,?,?,?,?,?,?,?,?)""",
+        (
+            codigo,
+            fh,
+            usuario,
+            tipo,
+            nro,
+            prov,
+            monto,
+            litros,
+            (request.form.get("concepto") or "").strip(),
+            (request.form.get("razon_social") or "").strip(),
+            resumen,
+            payload,
+        ),
+    )
+    conn.commit()
+    tipo_txt = {"gastos": "Gastos varios", "insumos": "Insumos bodega", "petroleo": "Petróleo"}[tipo]
+    monto_txt = demo.f_decimal(monto) if hasattr(demo, "f_decimal") else str(monto)
+    registro = {
+        "codigo": codigo,
+        "usuario": usuario,
+        "tipo_txt": tipo_txt,
+        "nro_doc": nro,
+        "proveedor": prov,
+        "monto_txt": monto_txt,
+        "resumen": resumen,
+    }
+    mail_ok = False
+    if not bool(demo.es_admin()):
+        mail_ok = enviar_alerta(conn, registro)
+    try:
+        det = f"Link | {codigo} | {tipo_txt} | {nro} | {prov}" + (
+            " | mail OK" if mail_ok else ""
+        )
+        conn.execute(
+            "INSERT INTO bitacora (usuario, accion, detalle, fecha_hora) VALUES (?,?,?,?)",
+            (usuario, "COMPRA LINK", det, fh),
+        )
+        conn.commit()
+    except Exception:
+        pass
+    limpiar_lectura()
+    aviso = f"{codigo} quedó pendiente. Un administrador debe autorizarla en Compras → Compra Link."
+    if mail_ok:
+        aviso += " Se avisó al administrador."
+    return {"ok": True, "msg": aviso, "codigo": codigo, "mail_ok": mail_ok}
+
+
+def listar_registros(conn, limite: int = 40) -> list[dict]:
+    migrar_tabla(conn)
+    rows = conn.execute(
+        """SELECT codigo, creado_en, usuario, estado, tipo_compra, nro_doc, proveedor,
+                  monto, litros, concepto, razon_social, resumen,
+                  autorizado_por, rechazado_por, rechazo_motivo
+           FROM compras_link
+           ORDER BY CASE estado WHEN 'pendiente' THEN 0 ELSE 1 END, id DESC
+           LIMIT ?""",
+        (limite,),
+    ).fetchall()
+    tipos = {"gastos": "Gastos varios", "insumos": "Insumos bodega", "petroleo": "Petróleo"}
+    out = []
+    for r in rows:
+        estado = str(r[3] or "pendiente")
+        out.append(
+            {
+                "codigo": r[0],
+                "creado_en": r[1] or "",
+                "usuario": r[2] or "",
+                "estado": estado,
+                "pendiente": estado == "pendiente",
+                "rechazado": estado == "rechazado",
+                "autorizado": estado == "autorizado",
+                "tipo_compra": r[4] or "",
+                "tipo_txt": tipos.get(r[4] or "", r[4] or ""),
+                "nro_doc": r[5] or "",
+                "proveedor": r[6] or "",
+                "monto": r[7] or 0,
+                "litros": r[8] or 0,
+                "concepto": r[9] or "",
+                "razon_social": r[10] or "",
+                "resumen": r[11] or "",
+                "autorizado_por": r[12] or "",
+                "rechazado_por": r[13] or "",
+                "rechazo_motivo": r[14] or "",
+            }
+        )
+    return out
+
+
+def contar_pendientes(conn) -> int:
+    migrar_tabla(conn)
+    row = conn.execute(
+        "SELECT COUNT(*) FROM compras_link WHERE estado='pendiente'"
+    ).fetchone()
+    return int(row[0] or 0) if row else 0
+
+
+def imputar_formulario(demo, conn, payload: list) -> dict:
+    from flask import current_app
+    from werkzeug.datastructures import MultiDict
+
+    from demo_web.services.native import compras as compras_mod
+
+    data = MultiDict([(str(k), str(v)) for k, v in payload])
+    previa = {clave: session.get(clave) for clave in list(session.keys())}
+    with current_app.test_request_context("/", method="POST", data=data):
+        for clave, valor in previa.items():
+            session[clave] = valor
+        session.modified = True
+        tipo = (data.get("tipo_compra") or "gastos").strip()
+        if tipo == "insumos":
+            prep = preparar_guardado(demo, conn)
+            if prep and not prep.get("ok"):
+                return prep
+            return compras_mod._post_save_agro(demo, conn)
+        if tipo == "petroleo":
+            return compras_mod._post_save_petroleo(demo, conn)
+        return compras_mod._post_save_gastos(demo, conn)
+
+
+def autorizar_registro(demo, conn, codigo: str, usuario: str) -> dict:
+    if not demo.es_admin() or demo.es_solo_lectura():
+        return {"ok": False, "msg": "Solo el administrador puede autorizar."}
+    codigo = (codigo or "").strip()
+    usuario = (usuario or "").strip() or "admin"
+    if not codigo:
+        return {"ok": False, "msg": "Código inválido."}
+    migrar_tabla(conn)
+    row = conn.execute(
+        "SELECT estado, payload FROM compras_link WHERE codigo=?",
+        (codigo,),
+    ).fetchone()
+    if not row:
+        return {"ok": False, "msg": f"No se encontró {codigo}."}
+    estado = str(row[0] or "pendiente")
+    if estado == "autorizado":
+        return {"ok": False, "msg": f"{codigo} ya está autorizado."}
+    if estado == "rechazado":
+        return {"ok": False, "msg": f"{codigo} está rechazado."}
+    if estado != "pendiente":
+        return {"ok": False, "msg": f"{codigo} no está pendiente."}
+    try:
+        payload = json.loads(row[1] or "[]")
+    except json.JSONDecodeError:
+        return {"ok": False, "msg": f"{codigo} no tiene datos para imputar."}
+    fh = demo.hora_chile().strftime("%Y-%m-%d %H:%M:%S")
+    cur = conn.execute(
+        """UPDATE compras_link SET estado='autorizando'
+           WHERE codigo=? AND estado='pendiente'""",
+        (codigo,),
+    )
+    conn.commit()
+    if cur.rowcount != 1:
+        return {"ok": False, "msg": f"{codigo} ya no está pendiente."}
+    try:
+        result = imputar_formulario(demo, conn, payload)
+    except Exception as exc:
+        conn.execute(
+            "UPDATE compras_link SET estado='pendiente' WHERE codigo=? AND estado='autorizando'",
+            (codigo,),
+        )
+        conn.commit()
+        return {"ok": False, "msg": f"No se pudo autorizar {codigo}: {exc}"}
+    if not result or not result.get("ok"):
+        conn.execute(
+            "UPDATE compras_link SET estado='pendiente' WHERE codigo=? AND estado='autorizando'",
+            (codigo,),
+        )
+        conn.commit()
+        return result or {"ok": False, "msg": f"No se pudo imputar {codigo}."}
+    conn.execute(
+        """UPDATE compras_link
+           SET estado='autorizado', autorizado_por=?, autorizado_en=?
+           WHERE codigo=?""",
+        (usuario, fh, codigo),
+    )
+    conn.commit()
+    try:
+        conn.execute(
+            "INSERT INTO bitacora (usuario, accion, detalle, fecha_hora) VALUES (?,?,?,?)",
+            (usuario, "COMPRA LINK AUTORIZAR", codigo, fh),
+        )
+        conn.commit()
+    except Exception:
+        pass
+    return {
+        "ok": True,
+        "msg": f"{codigo} autorizado. {result.get('msg') or 'Compra imputada.'}",
+    }
+
+
+def rechazar_registro(demo, conn, codigo: str, usuario: str, motivo: str = "") -> dict:
+    if not demo.es_admin() or demo.es_solo_lectura():
+        return {"ok": False, "msg": "Solo el administrador puede rechazar."}
+    codigo = (codigo or "").strip()
+    usuario = (usuario or "").strip() or "admin"
+    motivo = (motivo or "").strip()[:200]
+    if not codigo:
+        return {"ok": False, "msg": "Código inválido."}
+    migrar_tabla(conn)
+    row = conn.execute(
+        "SELECT estado FROM compras_link WHERE codigo=?",
+        (codigo,),
+    ).fetchone()
+    if not row:
+        return {"ok": False, "msg": f"No se encontró {codigo}."}
+    estado = str(row[0] or "pendiente")
+    if estado == "autorizado":
+        return {"ok": False, "msg": f"{codigo} ya está autorizado."}
+    if estado == "rechazado":
+        return {"ok": False, "msg": f"{codigo} ya está rechazado."}
+    if estado != "pendiente":
+        return {"ok": False, "msg": f"{codigo} no está pendiente."}
+    fh = demo.hora_chile().strftime("%Y-%m-%d %H:%M:%S")
+    conn.execute(
+        """UPDATE compras_link
+           SET estado='rechazado', rechazado_por=?, rechazado_en=?, rechazo_motivo=?
+           WHERE codigo=? AND estado='pendiente'""",
+        (usuario, fh, motivo, codigo),
+    )
+    conn.commit()
+    try:
+        conn.execute(
+            "INSERT INTO bitacora (usuario, accion, detalle, fecha_hora) VALUES (?,?,?,?)",
+            (usuario, "COMPRA LINK RECHAZAR", codigo, fh),
+        )
+        conn.commit()
+    except Exception:
+        pass
+    return {"ok": True, "msg": f"{codigo} rechazado. No se imputó la compra."}

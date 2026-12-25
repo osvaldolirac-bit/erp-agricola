@@ -6,7 +6,7 @@
 {% if sec_activa == 'lector' %}
 <link rel="manifest" href="{{ url_for('modules.compras', sec='lector', lector_manifest=1) }}">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="Lector">
+<meta name="apple-mobile-web-app-title" content="Compra Link">
 <meta name="theme-color" content="#0d6efd">
 {% endif %}
 {% endblock %}
@@ -476,8 +476,8 @@
 
   {% elif sec_activa == 'lector' %}
   <div class="panel-card mb-3">
-    <h2 class="h6">Lector de boletas y facturas</h2>
-    <p class="small text-muted mb-2">Este enlace abre el lector en el celular, como el de riego o petróleo. No entra al inicio del ERP. La primera vez pide la clave; después el ícono abre la cámara.</p>
+    <h2 class="h6">Compra Link</h2>
+    <p class="small text-muted mb-2">Este enlace abre Compra Link en el celular, como el de riego o petróleo. No entra al inicio del ERP. La primera vez pide la clave; después el ícono abre la cámara. La compra queda pendiente hasta que un administrador la autoriza aquí.</p>
     <p class="small mb-2"><a href="{{ lector_url }}">{{ lector_url }}</a></p>
     <div class="input-group mb-3">
       <input type="text" id="lectorUrlCopiar" class="form-control form-control-sm font-monospace" value="{{ lector_url }}" readonly>
@@ -486,7 +486,59 @@
     {% if not clave_gemini_guardada %}
     <div class="alert alert-warning">Falta la clave de Gemini. {% if es_admin %}Guárdela en Configuración.{% else %}Pídale a un administrador que la guarde en Configuración.{% endif %}</div>
     {% endif %}
-    <a class="btn btn-primary" href="{{ lector_url }}">Abrir lector</a>
+    <a class="btn btn-primary" href="{{ lector_url }}">Abrir Compra Link</a>
+  </div>
+
+  <div class="panel-card mb-3">
+    <h2 class="h6">Pendientes de autorización</h2>
+    <p class="small text-muted">Pendientes: {{ compra_link_pendientes|default(0) }}. Al autorizar se imputa la compra con las mismas reglas de Ingreso.</p>
+    {% if compra_link_registros %}
+    <div class="table-responsive">
+      <table class="table table-sm table-bordered align-middle mb-0">
+        <thead>
+          <tr>
+            <th>Código</th><th>Usuario</th><th>Tipo</th><th>Documento</th><th>Proveedor</th><th>Monto</th><th>Detalle</th><th>Estado</th><th></th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for r in compra_link_registros %}
+          <tr class="{% if r.pendiente %}table-warning{% elif r.rechazado %}table-secondary{% endif %}">
+            <td><strong>{{ r.codigo }}</strong><div class="small text-muted">{{ r.creado_en[:16] if r.creado_en else '' }}</div></td>
+            <td class="small">{{ r.usuario }}</td>
+            <td class="small">{{ r.tipo_txt }}</td>
+            <td>{{ r.nro_doc }}</td>
+            <td>{{ r.proveedor }}</td>
+            <td>{{ r.monto }}</td>
+            <td class="small">{{ r.resumen or r.concepto }}</td>
+            <td>
+              {% if r.pendiente %}<span class="badge bg-warning text-dark">Pendiente</span>
+              {% elif r.rechazado %}<span class="badge bg-secondary">Rechazado</span>
+              {% else %}<span class="badge bg-success">Autorizado</span>{% endif %}
+            </td>
+            <td class="text-nowrap">
+              {% if r.pendiente and compra_link_puede_autorizar %}
+              <form method="post" action="{{ url_for('modules.compras', sec='lector') }}" class="d-inline" onsubmit="return confirm('¿Autorizar {{ r.codigo }} e imputar la compra?');">
+                <input type="hidden" name="action" value="autorizar_compra_link">
+                <input type="hidden" name="codigo" value="{{ r.codigo }}">
+                <button type="submit" class="btn btn-success btn-sm">Autorizar</button>
+              </form>
+              <form method="post" action="{{ url_for('modules.compras', sec='lector') }}" class="d-inline" onsubmit="return confirm('¿Rechazar {{ r.codigo }}? No se imputará.');">
+                <input type="hidden" name="action" value="rechazar_compra_link">
+                <input type="hidden" name="codigo" value="{{ r.codigo }}">
+                <button type="submit" class="btn btn-outline-danger btn-sm">Rechazar</button>
+              </form>
+              {% elif r.autorizado %}
+              <span class="small text-muted">{{ r.autorizado_por }}</span>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p class="small text-muted mb-0">No hay registros de Compra Link.</p>
+    {% endif %}
   </div>
 
   {% if lectura %}
@@ -589,7 +641,7 @@
       </div>
 
       <div id="lectorPetroleo" class="mt-3 d-none">
-        <div class="alert alert-info small">Confirme litros y monto. Los litros cargan el estanque y la factura queda en Tesorería.</div>
+        <div class="alert alert-info small">Confirme litros y monto. Quedan pendientes hasta autorizar.</div>
         <div class="row g-2">
           <div class="col-md-4">
             <label class="form-label">Litros</label>
@@ -599,7 +651,7 @@
       </div>
 
       <div id="lectorInsumos" class="mt-3 d-none">
-        <p class="small text-muted">Sin centro de costo. Cada línea se cruza con bodega; al guardar sube el stock y el PMP. El precio es neto unitario.</p>
+        <p class="small text-muted">Sin centro de costo. Cada línea se cruza con bodega. El stock y el PMP suben al autorizar. El precio es neto unitario.</p>
         <datalist id="lectorProductos">
           {% for nom in productos_bodega %}<option value="{{ nom }}"></option>{% endfor %}
         </datalist>
@@ -630,7 +682,7 @@
       </div>
 
       <div class="mt-3">
-        <button type="submit" class="btn btn-primary btn-sm">Guardar compra</button>
+        <button type="submit" class="btn btn-primary btn-sm">Enviar para autorización</button>
       </div>
     </form>
   </div>

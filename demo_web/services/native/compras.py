@@ -887,10 +887,11 @@ def view(user_email: str, user_rol: str):
 
     if request.method == "POST":
         from demo_web.services.native.compras_lector import (
+            autorizar_registro,
             guardar_clave,
             leer_foto,
-            limpiar_lectura,
-            preparar_guardado,
+            rechazar_registro,
+            registrar_pendiente,
         )
 
         action = request.form.get("action", "")
@@ -930,19 +931,19 @@ def view(user_email: str, user_rol: str):
             elif action == "leer_documento":
                 result = leer_foto(conn)
             elif action == "guardar_lectura":
-                if demo.es_solo_lectura():
-                    result = {"ok": False, "msg": "Modo solo lectura: no puede guardar compras."}
-                else:
-                    tipo = (request.form.get("tipo_compra") or "gastos").strip()
-                    if tipo == "insumos":
-                        prep = preparar_guardado(demo, conn)
-                        result = prep if prep and not prep.get("ok") else _post_save_agro(demo, conn)
-                    elif tipo == "petroleo":
-                        result = _post_save_petroleo(demo, conn)
-                    else:
-                        result = _post_save_gastos(demo, conn)
-                    if result and result.get("ok"):
-                        limpiar_lectura()
+                result = registrar_pendiente(demo, conn)
+            elif action == "autorizar_compra_link":
+                result = autorizar_registro(
+                    demo, conn, request.form.get("codigo") or "", user_email
+                )
+            elif action == "rechazar_compra_link":
+                result = rechazar_registro(
+                    demo,
+                    conn,
+                    request.form.get("codigo") or "",
+                    user_email,
+                    request.form.get("motivo") or "",
+                )
 
             if result:
                 flash(result["msg"], "success" if result["ok"] else "danger")
@@ -953,8 +954,13 @@ def view(user_email: str, user_rol: str):
                     extra["encargado"] = request.form.get("encargado_id", "")
                 if action in {"guardar_clave_gemini"}:
                     extra["sec"] = "config"
-                if action in {"leer_documento", "guardar_lectura"}:
-                    extra["sec"] = "historial" if result.get("ok") and action == "guardar_lectura" else "lector"
+                if action in {
+                    "leer_documento",
+                    "guardar_lectura",
+                    "autorizar_compra_link",
+                    "rechazar_compra_link",
+                }:
+                    extra["sec"] = "lector"
                 if action in {"corregir_factura", "eliminar_factura", "asignar_folio_interno"}:
                     extra["sec"] = "historial"
                     for k in ("q", "desde", "hasta"):
