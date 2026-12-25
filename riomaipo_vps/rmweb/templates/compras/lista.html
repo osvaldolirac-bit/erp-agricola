@@ -25,15 +25,6 @@
         <button class="btn btn-outline-secondary" type="button" onclick="navigator.clipboard.writeText(document.getElementById('compraLinkUrl').value)">Copiar</button>
       </div>
     </div>
-    {% if auth_tipo == 'Administrador' %}
-    <form method="post" action="{{ url_for('compra_link_clave') }}" class="d-flex gap-2 align-items-end">
-      <div>
-        <label class="form-label small mb-1">Clave Gemini {% if compra_link_clave_guardada %}· guardada{% if compra_link_clave_final %} ···{{ compra_link_clave_final }}{% endif %}{% endif %}</label>
-        <input class="form-control form-control-sm" type="password" name="clave_gemini" placeholder="Pegar clave" autocomplete="off">
-      </div>
-      <button class="btn btn-sm btn-outline-primary" type="submit">Guardar</button>
-    </form>
-    {% endif %}
   </div>
   {% if compra_link_registros %}
   <div class="table-responsive mt-3">

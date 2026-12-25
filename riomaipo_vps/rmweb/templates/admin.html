@@ -1,0 +1,284 @@
+{% extends "base.html" %}
+{% block title %}Administración{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Administración</h1>
+    <p>{% if es_demo %}Empresa y parámetros. La clave de acceso es la proporcionada al iniciar la prueba.{% else %}Empresa, parámetros y cambio de clave personal.{% endif %}</p>
+  </div>
+</div>
+
+<ul class="nav nav-tabs admin-tabs mb-3" role="tablist">
+  <li class="nav-item">
+    <a class="nav-link {% if tab=='empresa' %}active{% endif %}" href="{{ url_for('admin', tab='empresa') }}">Mi empresa</a>
+  </li>
+  <li class="nav-item">
+    <a class="nav-link {% if tab=='parametros' %}active{% endif %}" href="{{ url_for('admin', tab='parametros') }}">Parámetros</a>
+  </li>
+  <li class="nav-item">
+    <a class="nav-link {% if tab=='centros' %}active{% endif %}" href="{{ url_for('admin', tab='centros') }}">Centros de costo</a>
+  </li>
+  {% if is_admin %}
+  <li class="nav-item">
+    <a class="nav-link {% if tab=='api' %}active{% endif %}" href="{{ url_for('admin', tab='api') }}">API</a>
+  </li>
+  {% endif %}
+</ul>
+
+{% if tab == 'empresa' %}
+<div class="panel mb-3">
+  <h5 class="fw-bold mb-3">Mi empresa</h5>
+  <form method="post" action="{{ url_for('admin_empresa') }}" class="row g-3">
+    <div class="col-md-4">
+      <label class="form-label fw-bold">RUT</label>
+      <input class="form-control" name="rut" value="{{ empresa.rut if empresa else '' }}">
+    </div>
+    <div class="col-md-8">
+      <label class="form-label fw-bold">Razón social</label>
+      <input class="form-control" name="razon_social" value="{{ empresa.razon_social if empresa else '' }}">
+    </div>
+    <div class="col-md-4">
+      <label class="form-label fw-bold">Teléfono</label>
+      <input class="form-control" name="telefono" value="{{ empresa.telefono if empresa else '' }}">
+    </div>
+    <div class="col-md-4">
+      <label class="form-label fw-bold">Email</label>
+      <input class="form-control" name="email" value="{{ empresa.email if empresa else '' }}">
+    </div>
+    <div class="col-md-4">
+      <label class="form-label fw-bold">País</label>
+      <input class="form-control" name="pais" value="{{ empresa.pais if empresa else 'Chile' }}">
+    </div>
+    <div class="col-md-8">
+      <label class="form-label fw-bold">Dirección</label>
+      <input class="form-control" name="direccion" value="{{ empresa.direccion if empresa else '' }}">
+    </div>
+    <div class="col-md-4">
+      <label class="form-label fw-bold">Región</label>
+      <input class="form-control" name="region" value="{{ empresa.region if empresa else '' }}">
+    </div>
+    <div class="col-12">
+      <button class="btn btn-primary" type="submit">Guardar empresa</button>
+    </div>
+  </form>
+</div>
+
+{% if puede_cambiar_clave %}
+<div class="panel mb-3">
+  <h5 class="fw-bold mb-3">Mi clave</h5>
+  <form method="post" action="{{ url_for('admin_clave') }}" class="row g-3" style="max-width:560px">
+    <div class="col-md-12">
+      <label class="form-label fw-bold">Clave actual</label>
+      <input class="form-control" type="password" name="clave_actual" required autocomplete="current-password">
+    </div>
+    <div class="col-md-6">
+      <label class="form-label fw-bold">Nueva clave</label>
+      <input class="form-control" type="password" name="clave_nueva" required autocomplete="new-password">
+    </div>
+    <div class="col-md-6">
+      <label class="form-label fw-bold">Repetir nueva clave</label>
+      <input class="form-control" type="password" name="clave_nueva2" required autocomplete="new-password">
+    </div>
+    <div class="col-12">
+      <button class="btn btn-primary" type="submit">Cambiar mi clave</button>
+    </div>
+  </form>
+</div>
+{% endif %}
+{% endif %}
+
+{% if tab == 'parametros' %}
+<div class="panel">
+  <h5 class="fw-bold mb-3">Parámetros</h5>
+  <div class="table-responsive mb-3">
+    <table class="table table-sm align-middle">
+      <thead>
+        <tr><th>Clave</th><th>Nombre</th><th>Valor</th><th>Unidad</th></tr>
+      </thead>
+      <tbody>
+        {% for p in params %}
+        <tr>
+          <td>{{ p.clave }}</td>
+          <td>{{ p.nombre }}</td>
+          <td>{{ p.valor }}</td>
+          <td>{{ p.unidad or '—' }}</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="4" class="text-muted">Sin parámetros.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if params %}
+  <form method="post" action="{{ url_for('admin_parametro') }}" class="row g-3" style="max-width:640px">
+    <div class="col-md-6">
+      <label class="form-label fw-bold">Parámetro</label>
+      <select class="form-select" name="clave" required>
+        {% for p in params %}
+        <option value="{{ p.clave }}">{{ p.nombre }} ({{ p.clave }})</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="col-md-4">
+      <label class="form-label fw-bold">Nuevo valor</label>
+      <input class="form-control" name="valor" required>
+    </div>
+    <div class="col-md-2 d-flex align-items-end">
+      <button class="btn btn-primary w-100" type="submit">Actualizar</button>
+    </div>
+  </form>
+  {% endif %}
+</div>
+{% endif %}
+
+{% if tab == 'centros' %}
+<div class="row g-3">
+  <div class="col-lg-7">
+    <div class="panel mb-3">
+      <h5 class="fw-bold mb-3">Centros de costo</h5>
+      <p class="small text-muted mb-3">Catálogo y presupuesto anual/período (CLP) por CC. El avance gasto/ppto se ve en <a href="{{ url_for('centros_costo') }}">Centro de costo</a>.</p>
+      <form method="post" action="{{ url_for('admin_centros') }}" class="row g-2 align-items-end mb-3">
+        <input type="hidden" name="action" value="crear">
+        <div class="col-md-5">
+          <label class="form-label fw-bold">Nuevo centro</label>
+          <input class="form-control" name="nombre" placeholder="Ej: Marketing digital" required maxlength="80">
+        </div>
+        <div class="col-md-4">
+          <label class="form-label fw-bold">Presupuesto (CLP)</label>
+          <input class="form-control" name="presupuesto" type="number" min="0" step="1" placeholder="0" inputmode="decimal">
+        </div>
+        <div class="col-md-3">
+          <button class="btn btn-primary w-100" type="submit">Agregar</button>
+        </div>
+      </form>
+      <div class="table-responsive">
+        <table class="table table-sm align-middle">
+          <thead>
+            <tr><th>Nombre</th><th>Presupuesto</th><th>Estado</th><th></th></tr>
+          </thead>
+          <tbody>
+            {% for cc in centros or [] %}
+            <tr>
+              <td colspan="4" class="p-2">
+                <form method="post" action="{{ url_for('admin_centros') }}" class="row g-2 align-items-center">
+                  <input type="hidden" name="action" value="actualizar">
+                  <input type="hidden" name="cc_id" value="{{ cc.id }}">
+                  <div class="col-md-4">
+                    <input class="form-control form-control-sm" name="nombre" value="{{ cc.nombre }}" required maxlength="80">
+                  </div>
+                  <div class="col-md-3">
+                    <input class="form-control form-control-sm" name="presupuesto" type="number" min="0" step="1" inputmode="decimal"
+                           value="{{ (cc.presupuesto or 0)|int if cc.presupuesto else '' }}" placeholder="0">
+                  </div>
+                  <div class="col-md-2">
+                    <select class="form-select form-select-sm" name="activo">
+                      <option value="1" {% if cc.activo %}selected{% endif %}>Activo</option>
+                      <option value="0" {% if not cc.activo %}selected{% endif %}>Inactivo</option>
+                    </select>
+                  </div>
+                  <div class="col-md-3">
+                    <button class="btn btn-sm btn-outline-primary w-100" type="submit">Guardar</button>
+                  </div>
+                </form>
+              </td>
+            </tr>
+            {% else %}
+            <tr><td colspan="4" class="text-muted">Sin centros. Cree el primero arriba.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+  <div class="col-lg-5">
+    <div class="panel">
+      <h5 class="fw-bold mb-2">Rubros de gasto</h5>
+      <p class="small text-muted mb-3">Se usan al emitir compras y aparecen en el resumen de Centro de costo. No se puede eliminar un rubro si ya está imputado en compras.</p>
+      <form method="post" action="{{ url_for('admin_rubros') }}" class="row g-2 align-items-end mb-3">
+        <input type="hidden" name="action" value="crear">
+        <div class="col-8">
+          <label class="form-label fw-bold">Nuevo rubro</label>
+          <input class="form-control" name="nombre" placeholder="Ej: Mantención" required maxlength="80">
+        </div>
+        <div class="col-4">
+          <button class="btn btn-primary w-100" type="submit">Agregar</button>
+        </div>
+      </form>
+      <div class="table-responsive">
+        <table class="table table-sm align-middle mb-0">
+          <thead>
+            <tr><th>Nombre</th><th>Estado</th><th></th></tr>
+          </thead>
+          <tbody>
+            {% for r in rubros or [] %}
+            {% set usos = (rubros_uso or {}).get(r.id, 0) %}
+            <tr>
+              <td colspan="3" class="p-2">
+                <div class="row g-2 align-items-center">
+                  <div class="col-12 col-md-10">
+                    <form method="post" action="{{ url_for('admin_rubros') }}" class="row g-2 align-items-center">
+                      <input type="hidden" name="action" value="actualizar">
+                      <input type="hidden" name="rubro_id" value="{{ r.id }}">
+                      <div class="col-12 col-md-6">
+                        <input class="form-control form-control-sm" name="nombre" value="{{ r.nombre }}" required maxlength="80">
+                      </div>
+                      <div class="col-6 col-md-3">
+                        <select class="form-select form-select-sm" name="activo">
+                          <option value="1" {% if r.activo %}selected{% endif %}>Activo</option>
+                          <option value="0" {% if not r.activo %}selected{% endif %}>Inactivo</option>
+                        </select>
+                      </div>
+                      <div class="col-6 col-md-3">
+                        <button class="btn btn-sm btn-outline-primary w-100" type="submit">Guardar</button>
+                      </div>
+                    </form>
+                  </div>
+                  <div class="col-12 col-md-2">
+                    {% if usos %}
+                    <button class="btn btn-sm btn-outline-secondary w-100" type="button" disabled title="Usado en {{ usos }} compra(s)">En uso</button>
+                    {% else %}
+                    <form method="post" action="{{ url_for('admin_rubros') }}" onsubmit="return confirm('¿Eliminar el rubro «{{ r.nombre }}»?');">
+                      <input type="hidden" name="action" value="eliminar">
+                      <input type="hidden" name="rubro_id" value="{{ r.id }}">
+                      <button class="btn btn-sm btn-outline-danger w-100" type="submit">Eliminar</button>
+                    </form>
+                    {% endif %}
+                  </div>
+                </div>
+                {% if usos %}
+                <div class="form-text">Imputado en {{ usos }} compra(s); no se puede eliminar.</div>
+                {% endif %}
+              </td>
+            </tr>
+            {% else %}
+            <tr><td colspan="3" class="text-muted">Sin rubros. Cree el primero arriba.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+{% endif %}
+
+{% if tab == 'api' and is_admin %}
+<div class="panel">
+  <h5 class="fw-bold mb-3">API</h5>
+  <p class="text-muted">Clave de Gemini para leer boletas y facturas en Compra Link. Después de guardarla no se vuelve a mostrar completa.</p>
+  {% if api_gemini_guardada %}
+  <div class="alert alert-success">Clave guardada{% if api_gemini_final %} · termina en {{ api_gemini_final }}{% endif %}</div>
+  {% else %}
+  <div class="alert alert-warning">Todavía no hay una clave guardada. Compra Link no puede leer documentos.</div>
+  {% endif %}
+  <form method="post" action="{{ url_for('compra_link_clave') }}" class="row g-3" style="max-width:640px" autocomplete="off">
+    <div class="col-md-8">
+      <label class="form-label fw-bold">Clave de Gemini</label>
+      <input class="form-control" type="password" name="clave_gemini" autocomplete="new-password" required>
+    </div>
+    <div class="col-md-4 d-flex align-items-end">
+      <button class="btn btn-primary w-100" type="submit">Guardar clave</button>
+    </div>
+  </form>
+</div>
+{% endif %}
+{% endblock %}

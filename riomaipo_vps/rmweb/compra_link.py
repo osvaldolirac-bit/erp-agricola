@@ -240,15 +240,20 @@ def listar_registros(db, limite: int = 40) -> list[dict]:
 
 
 def contexto_compras(db) -> dict:
-    clave = clave_gemini(db) if _es_admin() else ""
     return {
         "compra_link_url": _url_publica(),
         "compra_link_registros": listar_registros(db),
         "compra_link_pendientes": contar_pendientes(db),
         "compra_link_puede_autorizar": _es_admin(),
-        "compra_link_clave_guardada": bool(clave_gemini(db)),
-        "compra_link_clave_final": clave[-4:] if len(clave) >= 4 else "",
         "compra_link_origenes": origenes_por_factura(db),
+    }
+
+
+def contexto_admin_api(db) -> dict:
+    clave = clave_gemini(db) if _es_admin() else ""
+    return {
+        "api_gemini_guardada": bool(clave),
+        "api_gemini_final": clave[-4:] if len(clave) >= 4 else "",
     }
 
 
@@ -418,7 +423,7 @@ def _mime_archivo(blob: bytes, nombre: str, mime: str) -> str:
 def leer_archivo(db) -> dict:
     clave = clave_gemini(db)
     if not clave:
-        return {"ok": False, "msg": "Falta la clave de Gemini. Un administrador la guarda en Compras."}
+        return {"ok": False, "msg": "Falta la clave de Gemini. Un administrador la guarda en Administración → API."}
     archivo = request.files.get("foto")
     if not archivo:
         return {"ok": False, "msg": "Elija una foto o un PDF."}
@@ -1336,17 +1341,17 @@ def register_compra_link_routes(app, login_required):
         db.close()
         return render_template("compra_link/form.html", **ctx)
 
-    @app.route("/compras/compra-link/clave", methods=["POST"])
+    @app.route("/admin/api/clave", methods=["POST"])
     @login_required
     def compra_link_clave():
         if not _es_admin():
             flash("Solo un administrador puede guardar la clave de Gemini.", "danger")
-            return redirect(url_for("compras_list"))
+            return redirect(url_for("admin", tab="api"))
         db = core.conn()
         result = guardar_clave_gemini(db, request.form.get("clave_gemini") or "")
         db.close()
         flash(result.get("msg") or "", "ok" if result.get("ok") else "danger")
-        return redirect(url_for("compras_list"))
+        return redirect(url_for("admin", tab="api"))
 
     @app.route("/compras/compra-link/<codigo>/autorizar", methods=["POST"])
     @login_required
