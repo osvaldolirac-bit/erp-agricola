@@ -848,7 +848,6 @@ def _post_eliminar_factura(demo, conn) -> dict:
 
 def gather_compras(user_email: str, user_rol: str) -> dict:
     from demo_web.services.native.compras_lector import (
-        contexto_config,
         contexto_lector,
         secciones_para,
     )
@@ -876,8 +875,6 @@ def gather_compras(user_email: str, user_rol: str) -> dict:
 
             ctx.update(contexto_lector(demo, conn))
             ctx["lector_url"] = url_lector_publico()
-        elif sec == "config":
-            ctx.update(contexto_config(conn, admin))
         return ctx
     finally:
         conn.close()
@@ -909,7 +906,6 @@ def view(user_email: str, user_rol: str):
         from demo_web.services.native.compras_lector import (
             autorizar_registro,
             crear_proveedor_desde_lectura,
-            guardar_clave,
             leer_foto,
             rechazar_registro,
             registrar_pendiente,
@@ -945,10 +941,7 @@ def view(user_email: str, user_rol: str):
             elif action == "eliminar_factura":
                 result = _post_eliminar_factura(demo, conn)
             elif action == "guardar_clave_gemini":
-                if not demo.es_admin() or demo.es_solo_lectura():
-                    result = {"ok": False, "msg": "Solo el administrador puede guardar la clave."}
-                else:
-                    result = guardar_clave(conn, request.form.get("clave_gemini") or "")
+                result = {"ok": False, "msg": "La clave de Gemini se guarda en Administración → API."}
             elif action == "leer_documento":
                 result = leer_foto(conn)
             elif action == "crear_proveedor_lectura":
@@ -975,8 +968,6 @@ def view(user_email: str, user_rol: str):
                     extra["modo"] = modo
                 if action == "caja_mov":
                     extra["encargado"] = request.form.get("encargado_id", "")
-                if action in {"guardar_clave_gemini"}:
-                    extra["sec"] = "config"
                 if action in {
                     "leer_documento",
                     "crear_proveedor_lectura",

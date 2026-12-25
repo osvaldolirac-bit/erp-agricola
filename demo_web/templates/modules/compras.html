@@ -485,7 +485,7 @@
       <button type="button" class="btn btn-outline-primary btn-sm" id="btnCopiarLector">Copiar</button>
     </div>
     {% if not clave_gemini_guardada %}
-    <div class="alert alert-warning">Falta la clave de Gemini. {% if es_admin %}Guárdela en Configuración.{% else %}Pídale a un administrador que la guarde en Configuración.{% endif %}</div>
+    <div class="alert alert-warning">Falta la clave de Gemini. {% if es_admin %}Guárdela en Administración → API.{% else %}Pídale a un administrador que la guarde en Administración → API.{% endif %}</div>
     {% endif %}
     <a class="btn btn-primary" href="{{ lector_url }}">Abrir Compra Link</a>
   </div>
@@ -730,29 +730,6 @@
     </form>
   </div>
   {% endif %}
-
-  {% elif sec_activa == 'config' %}
-  <div class="panel-card mb-3">
-    <h2 class="h6">Configuración del lector</h2>
-    {% if not es_admin %}
-    <div class="alert alert-warning mb-0">Solo el administrador puede guardar la clave.</div>
-    {% else %}
-    <p class="small text-muted">Pegue la clave de Gemini. Después de guardarla no se vuelve a mostrar completa.</p>
-    {% if clave_gemini_guardada %}
-    <div class="alert alert-success">Clave guardada{% if clave_gemini_final %} · termina en {{ clave_gemini_final }}{% endif %}</div>
-    {% endif %}
-    <form method="post" action="{{ url_for('modules.compras', sec='config') }}" class="row g-2" autocomplete="off">
-      <input type="hidden" name="action" value="guardar_clave_gemini">
-      <div class="col-md-6">
-        <label class="form-label">Clave de Gemini</label>
-        <input type="password" name="clave_gemini" class="form-control form-control-sm" autocomplete="new-password" required>
-      </div>
-      <div class="col-md-3 d-flex align-items-end">
-        <button type="submit" class="btn btn-primary btn-sm">Guardar clave</button>
-      </div>
-    </form>
-    {% endif %}
-  </div>
 
   {% elif sec_activa == 'caja' %}
   {% if caja_vacia %}

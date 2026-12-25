@@ -21,6 +21,7 @@ SECCION_DEFS = [
     ("encargados", "💵 ENCARGADOS COMPRAS", "all"),
     ("ppto", "🍒 PPTO Y PRODUCCIÓN", "all"),
     ("flujo", "💰 INGRESOS FLUJO", "all"),
+    ("api", "API", "all"),
 ]
 
 ACCIONES_MOVIDAS_A_MASTER = frozenset({
@@ -537,6 +538,11 @@ def gather_admin(user_email: str, user_rol: str) -> dict:
             ctx.update(_gather_ppto(demo, conn))
         elif sec == "flujo":
             ctx.update(_gather_flujo(demo, conn))
+        elif sec == "api":
+            from demo_web.services.native.compras_lector import contexto_config
+
+            admin = bool(demo.es_admin()) and not bool(demo.es_solo_lectura())
+            ctx.update(contexto_config(conn, admin))
     finally:
         conn.close()
 
@@ -1232,6 +1238,13 @@ def view(user_email: str, user_rol: str):
                 result = _post_crear_encargado(demo, conn)
             elif action == "editar_encargado":
                 result = _post_editar_encargado(demo, conn)
+            elif action == "guardar_clave_gemini":
+                from demo_web.services.native.compras_lector import guardar_clave
+
+                if not demo.es_admin() or demo.es_solo_lectura():
+                    result = {"ok": False, "msg": "Solo el administrador puede guardar la clave."}
+                else:
+                    result = guardar_clave(conn, request.form.get("clave_gemini") or "")
             elif action == "guardar_metas":
                 result = _post_guardar_metas(demo, conn)
             elif action == "guardar_ingresos_flujo":
