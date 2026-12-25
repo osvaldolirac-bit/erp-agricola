@@ -17,7 +17,7 @@ SESION_LECTURA = "compras_lectura"
 MODELOS = ("gemini-3.5-flash-lite", "gemini-flash-latest")
 MAX_FOTO = 8 * 1024 * 1024
 
-PROMPT = """Lee la foto de este documento chileno (boleta o factura) y responde solo con un JSON, sin texto alrededor.
+PROMPT = """Lee este documento chileno (boleta o factura), en foto o PDF, y responde solo con un JSON, sin texto alrededor.
 
 No inventes datos. Si un campo no se lee, déjalo vacío o null.
 Los montos van en pesos chilenos, sin puntos de miles y sin signo $.
@@ -388,6 +388,14 @@ def _jpeg_para_gemini(blob: bytes) -> bytes:
         raise RuntimeError("No se pudo abrir la foto. Sáquela de nuevo.") from exc
 
 
+def _es_pdf(blob: bytes, nombre: str = "", mime: str = "") -> bool:
+    if blob[:4] == b"%PDF":
+        return True
+    nombre = (nombre or "").lower()
+    mime = (mime or "").lower()
+    return nombre.endswith(".pdf") or mime == "application/pdf"
+
+
 def leer_foto(conn) -> dict:
     clave = clave_guardada(conn)
     if not clave:
@@ -397,15 +405,20 @@ def leer_foto(conn) -> dict:
         }
     foto = request.files.get("foto")
     if not foto or not foto.filename:
-        return {"ok": False, "msg": "Saque o elija la foto del documento."}
+        return {"ok": False, "msg": "Saque una foto o elija una foto o un PDF."}
     blob = foto.read()
     if not blob:
-        return {"ok": False, "msg": "La foto llegó vacía."}
+        return {"ok": False, "msg": "El archivo llegó vacío."}
     if len(blob) > MAX_FOTO:
-        return {"ok": False, "msg": "La foto pesa demasiado. Sáquela de nuevo."}
+        return {"ok": False, "msg": "El archivo pesa demasiado. Elija uno más liviano."}
     try:
-        blob = _jpeg_para_gemini(blob)
-        data = normalizar_lectura(_llamar_gemini(clave, "image/jpeg", blob))
+        if _es_pdf(blob, foto.filename or "", foto.mimetype or ""):
+            if blob[:4] != b"%PDF":
+                return {"ok": False, "msg": "No se pudo abrir el PDF. Elija otro archivo."}
+            data = normalizar_lectura(_llamar_gemini(clave, "application/pdf", blob))
+        else:
+            blob = _jpeg_para_gemini(blob)
+            data = normalizar_lectura(_llamar_gemini(clave, "image/jpeg", blob))
     except Exception as exc:
         msg = str(exc) or "No se pudo leer el documento."
         if clave and clave in msg:
