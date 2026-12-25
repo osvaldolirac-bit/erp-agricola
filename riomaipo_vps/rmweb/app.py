@@ -245,15 +245,19 @@ def _comercial_session_idle():
     endpoint = request.endpoint or ""
     if endpoint in {"login", "logout", "master_entry", "static", "favicon"}:
         return None
+    compra_link = endpoint == "compra_link" or (request.path or "").startswith("/compra-link")
     now = time.time()
     try:
         last = float(session.get("last_activity") or now)
     except (TypeError, ValueError):
         last = now
-    if (now - last) > SESSION_IDLE_SECONDS:
+    limite = 600 if compra_link else SESSION_IDLE_SECONDS
+    if (now - last) > limite:
         session.clear()
         if endpoint in {"session_status", "session_continue"} or (request.path or "").startswith("/api/"):
             return {"ok": False, "error": "session_expired"}, 401
+        if compra_link:
+            return redirect(url_for("compra_link", inactividad=1))
         return redirect(url_for("login"))
     if endpoint == "session_continue":
         session["last_activity"] = now
@@ -2587,6 +2591,10 @@ from rmweb.ml_views import register_ml_routes
 register_ops_routes(app, login_required)
 register_oc_routes(app, login_required)
 register_ml_routes(app, login_required)
+
+from rmweb.compra_link import register_compra_link_routes
+
+register_compra_link_routes(app, login_required)
 
 
 def create_app():

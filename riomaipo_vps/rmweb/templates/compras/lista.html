@@ -1,0 +1,127 @@
+{% extends "base.html" %}
+{% block title %}Compras{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Compras</h1>
+    <p>Facturas de proveedor, con o sin <strong>Orden de compra</strong>. Los pagos se registran solo en <strong>Tesorería</strong>.</p>
+  </div>
+  <div class="d-flex gap-2 flex-wrap">
+    <a class="btn btn-outline-secondary" href="{{ url_for('oc_list') }}">Órdenes de compra</a>
+    <a class="btn btn-outline-primary" href="{{ url_for('tesoreria_list') }}">Tesorería</a>
+    <a class="btn btn-outline-primary" href="{{ url_for('compras_form', directo=1) }}"><i class="bi bi-receipt-cutoff"></i> Compra directa</a>
+    <a class="btn btn-primary" href="{{ url_for('compras_form') }}"><i class="bi bi-receipt"></i> Emitir desde OC</a>
+    <a class="btn btn-outline-success" href="{{ compra_link_url }}" target="_blank" rel="noopener">Compra Link</a>
+  </div>
+</div>
+
+<div class="panel mb-3">
+  <div class="d-flex justify-content-between align-items-start gap-2 flex-wrap">
+    <div>
+      <h2 class="h6 mb-1">Compra Link</h2>
+      <p class="small text-muted mb-2">El teléfono envía la compra. Queda pendiente hasta que un administrador la autorice. Todavía no crea la cuenta por pagar, no imputa la cotización y no mueve bodega.</p>
+      <div class="input-group input-group-sm" style="max-width: 420px;">
+        <input class="form-control" id="compraLinkUrl" value="{{ compra_link_url }}" readonly>
+        <button class="btn btn-outline-secondary" type="button" onclick="navigator.clipboard.writeText(document.getElementById('compraLinkUrl').value)">Copiar</button>
+      </div>
+    </div>
+    {% if auth_tipo == 'Administrador' %}
+    <form method="post" action="{{ url_for('compra_link_clave') }}" class="d-flex gap-2 align-items-end">
+      <div>
+        <label class="form-label small mb-1">Clave Gemini {% if compra_link_clave_guardada %}· guardada{% if compra_link_clave_final %} ···{{ compra_link_clave_final }}{% endif %}{% endif %}</label>
+        <input class="form-control form-control-sm" type="password" name="clave_gemini" placeholder="Pegar clave" autocomplete="off">
+      </div>
+      <button class="btn btn-sm btn-outline-primary" type="submit">Guardar</button>
+    </form>
+    {% endif %}
+  </div>
+  {% if compra_link_registros %}
+  <div class="table-responsive mt-3">
+    <table class="table table-sm align-middle mb-0">
+      <thead><tr><th>Código</th><th>Fecha</th><th>Usuario</th><th>Documento</th><th>Proveedor</th><th>Monto</th><th>Destino</th><th>Estado</th><th></th></tr></thead>
+      <tbody>
+        {% for r in compra_link_registros %}
+        <tr>
+          <td>{{ r.codigo }}</td>
+          <td class="small">{{ r.creado_en }}</td>
+          <td class="small">{{ r.usuario }}</td>
+          <td>{{ r.nro_doc }}</td>
+          <td>{{ r.proveedor }}</td>
+          <td>{{ clp(r.monto) }}</td>
+          <td class="small">{{ r.resumen or r.destino }}</td>
+          <td>
+            {% if r.estado == 'pendiente' %}<span class="badge text-bg-warning">Pendiente</span>
+            {% elif r.estado == 'autorizado' %}<span class="badge text-bg-success">Autorizada</span>
+            {% elif r.estado == 'rechazado' %}<span class="badge text-bg-secondary">Rechazada</span>
+            {% else %}{{ r.estado }}{% endif %}
+          </td>
+          <td class="text-nowrap">
+            {% if r.estado == 'pendiente' and compra_link_puede_autorizar %}
+            <form method="post" action="{{ url_for('compra_link_autorizar', codigo=r.codigo) }}" class="d-inline">
+              <button class="btn btn-sm btn-success" type="submit">Autorizar</button>
+            </form>
+            <form method="post" action="{{ url_for('compra_link_rechazar', codigo=r.codigo) }}" class="d-inline">
+              <button class="btn btn-sm btn-outline-danger" type="submit">Rechazar</button>
+            </form>
+            {% elif r.factura_id %}
+            <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('compras_detalle', fid=r.factura_id) }}">Ver</a>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="small text-muted mt-3 mb-0">Todavía no hay compras enviadas desde el teléfono.</p>
+  {% endif %}
+</div>
+
+<div class="kpi-grid">
+  <div class="kpi blue"><div class="label">Documentos</div><div class="value">{{ kpis.total_docs }}</div><div class="hint">{{ clp(kpis.sum_total) }}</div></div>
+  <div class="kpi pink"><div class="label">Pendientes</div><div class="value">{{ kpis.pend_n }}</div><div class="hint">Saldo {{ clp(kpis.pend_m) }}</div></div>
+  <div class="kpi cyan"><div class="label">Parciales</div><div class="value">{{ kpis.parc_n }}</div><div class="hint">Saldo {{ clp(kpis.parc_m) }}</div></div>
+  <div class="kpi green"><div class="label">Pagados</div><div class="value">{{ kpis.pag_n }}</div><div class="hint">{{ clp(kpis.pag_m) }}</div></div>
+</div>
+
+<div class="totals-bar">
+  <div><span>Total</span>{{ clp(kpis.sum_total) }}</div>
+  <div><span>Pagado</span>{{ clp(kpis.sum_pagado) }}</div>
+  <div><span>Saldo CxP</span>{{ clp(kpis.sum_saldo) }}</div>
+</div>
+
+<div class="panel">
+  <div class="table-responsive">
+    <table class="table table-hover align-middle datatable">
+      <thead>
+        <tr>
+          <th>OC</th><th>Proveedor</th><th>Factura prov.</th><th>Rubro</th><th>CC</th><th>Emisión</th><th>Vence</th>
+          <th>Total</th><th>Pagado</th><th>Saldo</th><th>Estado</th><th>Link</th><th>Stock</th><th></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for r in rows %}
+        <tr>
+          <td>{% if r.oc_folio %}<a href="{{ url_for('oc_detalle', oid=r.orden_compra_id) }}">{{ r.oc_folio }}</a>{% else %}—{% endif %}</td>
+          <td><strong>{{ r.proveedor or '—' }}</strong></td>
+          <td><span class="cot-num">{{ r.documento }}</span></td>
+          <td class="small">{{ r.rubro_nombre or '—' }}</td>
+          <td class="small">{{ r.centros_txt or '—' }}</td>
+          <td>{{ fmt_dmy(r.fecha_emision) }}</td>
+          <td>{{ fmt_dmy(r.fecha_vencimiento) }}</td>
+          <td>{{ clp(r.total) }}</td>
+          <td>{{ clp(r.pagado) }}</td>
+          <td><strong>{{ clp(r.saldo) }}</strong></td>
+          <td><span class="estado {{ cxp_estado_class(r.estado) }}">{{ cxp_estado_label(r.estado) }}</span></td>
+          <td class="small">{% set origen = compra_link_origenes.get(r.id) %}{% if origen %}{{ origen.usuario }}{% else %}—{% endif %}</td>
+          <td>{% if r.afecta_stock %}Sí{% else %}No{% endif %}</td>
+          <td class="actions-cell">
+            <a class="btn-act ver" href="{{ url_for('compras_detalle', fid=r.id) }}" title="Ver"><i class="bi bi-eye"></i></a>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

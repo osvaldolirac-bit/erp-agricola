@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <title>Compra Link</title>
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Compra Link">
+  <meta name="theme-color" content="#0f6e6b">
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+  <style>
+    body { background: #f4f7f7; color: #1c2b2b; }
+    .cl-page { max-width: 520px; margin: 0 auto; padding: 1.25rem 1rem 2.5rem; }
+    .cl-head { text-align: center; margin-bottom: 1rem; }
+    .cl-head h1 { font-size: 1.6rem; margin: .4rem 0; }
+    .cl-icon { font-size: 2rem; }
+    .linea { border: 1px solid #d5e2e1; border-radius: 10px; padding: .75rem; margin-top: .75rem; background: #fff; }
+  </style>
+</head>
+<body>
+  <main class="cl-page">
+    <header class="cl-head">
+      <div class="cl-icon" aria-hidden="true">📷</div>
+      <h1>Compra Link</h1>
+      <p>Foto o PDF de boleta, factura o guía. Revise y envíe. Queda pendiente hasta que un administrador autorice en el ERP Comercial.</p>
+    </header>
+
+    {% if error %}<div class="alert alert-danger py-2">{{ error }}</div>{% endif %}
+    {% if aviso %}<div class="alert alert-success py-2">{{ aviso }}</div>{% endif %}
+
+    {% if not acceso %}
+    <div class="mb-3">
+      <p class="small mb-1">Empresa: <strong>{{ empresa_actual }}</strong></p>
+      {% if usuario_email %}<p class="small text-muted mb-2">{{ usuario_email }}</p>{% endif %}
+      {% if empresas_cambio %}
+      <form method="post">
+        <input type="hidden" name="action" value="cambiar_empresa">
+        <label class="form-label" for="tenant_slug">Cambiar empresa</label>
+        <select id="tenant_slug" name="tenant_slug" class="form-select" required>
+          {% for op in empresas_cambio %}
+          <option value="{{ op.slug }}">{{ op.nombre }}</option>
+          {% endfor %}
+        </select>
+        <button type="submit" class="btn btn-outline-primary w-100 mt-2">Cambiar empresa</button>
+      </form>
+      {% endif %}
+      <form method="post" class="mt-2">
+        <input type="hidden" name="action" value="salir">
+        <button type="submit" class="btn btn-outline-secondary w-100">Salir</button>
+      </form>
+    </div>
+    {% endif %}
+
+    {% if acceso %}
+      {% if pendiente %}
+      <form method="post">
+        <input type="hidden" name="action" value="entrar">
+        <label class="form-label" for="tenant_slug">Empresa</label>
+        <select id="tenant_slug" name="tenant_slug" class="form-select form-select-lg" required>
+          {% for op in pendiente.options %}
+          <option value="{{ op.slug }}">{{ op.nombre }}</option>
+          {% endfor %}
+        </select>
+        <button type="submit" class="btn btn-primary btn-lg w-100 mt-3">Entrar</button>
+      </form>
+      {% else %}
+      <p class="small text-muted">Use el correo y la clave del ERP Comercial.</p>
+      <form method="post" autocomplete="on">
+        <input type="hidden" name="action" value="entrar">
+        <label class="form-label" for="email">Correo</label>
+        <input id="email" name="email" type="email" class="form-control form-control-lg" required autofocus>
+        <label class="form-label mt-2" for="password">Clave</label>
+        <input id="password" name="password" type="password" class="form-control form-control-lg" required>
+        <button type="submit" class="btn btn-primary btn-lg w-100 mt-3">Entrar</button>
+      </form>
+      {% endif %}
+
+    {% elif sin_permiso %}
+      <div class="alert alert-warning">Su usuario no puede enviar compras. Pida a un administrador que la registre.</div>
+
+    {% else %}
+      {% if not clave_gemini_guardada %}
+      <div class="alert alert-warning">Falta la clave de Gemini. Un administrador la guarda en Compras.</div>
+      {% endif %}
+
+      <form method="post" enctype="multipart/form-data">
+        <input type="hidden" name="action" value="leer_documento">
+        <input type="file" name="foto" id="fotoLector" class="d-none" accept="image/*" capture="environment">
+        <input type="file" id="archivoLector" class="d-none" accept="image/*,application/pdf,.pdf">
+        <button type="button" class="btn btn-primary btn-lg w-100" id="btnAbrirCamara" {% if not clave_gemini_guardada %}disabled{% endif %}>Abrir cámara</button>
+        <button type="button" class="btn btn-outline-primary btn-lg w-100 mt-2" id="btnAbrirArchivo" {% if not clave_gemini_guardada %}disabled{% endif %}>Abrir fotos o PDF</button>
+        <p class="small text-muted mt-2 mb-0" id="lectorEstado" hidden>Leyendo el documento…</p>
+      </form>
+
+      {% if lectura %}
+      <hr>
+      <h2 class="h6">Revisar antes de enviar</h2>
+      {% if lectura.dudas %}<div class="alert alert-warning small">{{ lectura.dudas }}</div>{% endif %}
+      {% if lectura.proveedor %}<p class="small text-muted">Proveedor leído: {{ lectura.proveedor }}{% if lectura.rut_proveedor %} · {{ lectura.rut_proveedor }}{% endif %}</p>{% endif %}
+      {% if cliente_leido or cliente_rut %}<p class="small text-muted">Cliente leído: {{ cliente_leido or 'Sin nombre' }}{% if cliente_rut %} · {{ cliente_rut }}{% endif %}</p>{% endif %}
+      {% if cliente_alerta %}
+      <div class="alert alert-warning">{{ cliente_alerta }}</div>
+      {% endif %}
+      {% if not proveedor_sugerido and lectura.proveedor %}
+      <div class="alert alert-warning">El proveedor no está en la base. ¿Quiere crearlo con los datos del documento?</div>
+      <form method="post" class="mb-3">
+        <input type="hidden" name="action" value="crear_proveedor">
+        <label class="form-label">Nombre del proveedor</label>
+        <input type="text" name="nombre_proveedor" class="form-control" value="{{ lectura.proveedor }}" required>
+        <label class="form-label mt-2">RUT</label>
+        <input type="text" name="rut_proveedor" class="form-control" value="{{ lectura.rut_proveedor or '' }}" required>
+        <button type="submit" class="btn btn-warning w-100 mt-3">Sí, crear proveedor</button>
+      </form>
+      {% elif not proveedor_sugerido %}
+      <div class="alert alert-warning">No se leyó el proveedor. Vuelva a tomar la foto o elija el proveedor abajo si ya existe.</div>
+      {% endif %}
+
+      <form method="post" id="formLectura">
+        <input type="hidden" name="action" value="guardar_lectura">
+        <label class="form-label">Tipo de documento</label>
+        <select name="tipo_documento" class="form-select">
+          <option value="factura" {% if lectura.tipo_documento == 'factura' %}selected{% endif %}>Factura</option>
+          <option value="boleta" {% if lectura.tipo_documento == 'boleta' %}selected{% endif %}>Boleta</option>
+          <option value="guia" {% if lectura.tipo_documento == 'guia' %}selected{% endif %}>Guía de despacho</option>
+          <option value="otro" {% if lectura.tipo_documento == 'otro' %}selected{% endif %}>Otro</option>
+        </select>
+        <label class="form-label mt-2">N° documento</label>
+        <input type="text" name="documento" class="form-control" value="{{ lectura.numero }}" required>
+        <label class="form-label mt-2">Proveedor</label>
+        <select name="proveedor_id" class="form-select" required>
+          <option value="">— Seleccione —</option>
+          {% for p in proveedores %}
+          <option value="{{ p.id }}" {% if proveedor_sugerido and proveedor_sugerido.id == p.id %}selected{% endif %}>{{ p.nombre }}</option>
+          {% endfor %}
+        </select>
+        <label class="form-label mt-2">Emisión</label>
+        <input type="date" name="fecha_emision" class="form-control" value="{{ lectura.fecha_emision or hoy }}" required>
+        <label class="form-label mt-2">Vence</label>
+        <input type="date" name="fecha_vencimiento" class="form-control" value="{{ lectura.fecha_vencimiento or '' }}">
+        <label class="form-label mt-2">Concepto</label>
+        <input type="text" name="concepto" class="form-control" value="{{ lectura.concepto }}">
+        <label class="form-label mt-2">Neto leído</label>
+        <input type="number" name="neto" class="form-control" step="any" value="{{ lectura.neto if lectura.neto is not none else '' }}">
+        <label class="form-label mt-2">IVA leído</label>
+        <input type="number" name="iva" class="form-control" step="any" value="{{ lectura.iva if lectura.iva is not none else '' }}">
+        <label class="form-label mt-2">Total leído</label>
+        <input type="number" name="total" class="form-control" step="any" value="{{ lectura.total if lectura.total is not none else '' }}">
+
+        <label class="form-label mt-3">Destino</label>
+        <select name="destino_compra" id="destinoCompra" class="form-select">
+          <option value="cotizacion">Imputar a cotización</option>
+          <option value="bodega">Ingreso a bodega</option>
+        </select>
+        <label class="form-label mt-2">Rubro de gasto</label>
+        <select name="rubro_id" class="form-select" required>
+          <option value="">— Seleccione —</option>
+          {% for r in rubros %}
+          <option value="{{ r.id }}">{{ r.nombre }}</option>
+          {% endfor %}
+        </select>
+        <div id="bloqueCotizacion">
+          <label class="form-label mt-2">Cotización abierta</label>
+          <select name="cotizacion_imputar" id="cotizacionImputar" class="form-select">
+            <option value="">— Seleccione —</option>
+            {% for q in cotizaciones %}
+            <option value="{{ q.id }}">{{ q.folio }}{% if q.proyecto %} · {{ q.proyecto }}{% endif %}</option>
+            {% endfor %}
+          </select>
+          <div class="form-check mt-2">
+            <input class="form-check-input" type="checkbox" name="imputar_bruto" value="1" id="imputarBruto">
+            <label class="form-check-label" for="imputarBruto">Imputar sobre el bruto (total con IVA)</label>
+          </div>
+          <p class="form-text">Si no marca la casilla, se imputa el neto.</p>
+        </div>
+
+        <label class="form-label mt-3">Cómo registrar</label>
+        <select name="modo_compra" id="modoCompra" class="form-select">
+          <option value="detalle">Detalle de materiales</option>
+          <option value="monto">Monto único</option>
+        </select>
+        <div id="bloqueMonto" class="d-none">
+          <label class="form-label mt-2">Total del documento</label>
+          <input type="number" name="monto_unico" id="montoUnico" class="form-control" min="1" step="1" value="{{ lectura.total|int if lectura.total else '' }}">
+          <p class="form-text">Con factura, el IVA se separa de ese total.</p>
+        </div>
+        <div id="bloqueLineas">
+          <input type="hidden" name="n_lineas" value="{{ lectura.lineas|length }}">
+          {% for ln in lectura.lineas %}
+          <div class="linea">
+            <label class="form-label">Material</label>
+            <input type="text" name="linea_desc_{{ loop.index0 }}" class="form-control" value="{{ ln.descripcion }}">
+            <label class="form-label mt-1">Cantidad</label>
+            <input type="number" name="linea_cant_{{ loop.index0 }}" class="form-control" min="0" step="any" value="{{ ln.cantidad }}">
+            <label class="form-label mt-1">Unidad</label>
+            <input type="text" name="linea_unidad_{{ loop.index0 }}" class="form-control" value="{{ ln.unidad or 'un' }}">
+            <label class="form-label mt-1">Costo neto unitario</label>
+            <input type="number" name="linea_costo_{{ loop.index0 }}" class="form-control" min="0" step="any" value="{{ ln.precio_unitario or '' }}">
+          </div>
+          {% else %}
+          <div class="alert alert-warning small mt-2">No se leyeron materiales. Use monto único si es una cotización, o vuelva a leer el documento.</div>
+          {% endfor %}
+        </div>
+
+        {% if cliente_alerta %}
+        <div class="form-check mt-3">
+          <input class="form-check-input" type="checkbox" name="confirmar_cliente" value="1" id="confirmarCliente" required>
+          <label class="form-check-label" for="confirmarCliente">Sí, seguir con la compra</label>
+        </div>
+        {% endif %}
+        <button type="submit" class="btn btn-primary btn-lg w-100 mt-3" {% if not proveedor_sugerido and not proveedores %}disabled{% endif %}>Enviar para autorización</button>
+      </form>
+      <form method="post" class="mt-2">
+        <input type="hidden" name="action" value="descartar_lectura">
+        <button type="submit" class="btn btn-outline-secondary w-100">Descartar lectura</button>
+      </form>
+      {% endif %}
+    {% endif %}
+  </main>
+  <script>
+  function comprimirFoto(archivo) {
+    return new Promise(function (resolve) {
+      const url = URL.createObjectURL(archivo);
+      const img = new Image();
+      img.onload = function () {
+        const max = 1600;
+        let w = img.width;
+        let h = img.height;
+        if (w > max || h > max) {
+          const escala = Math.min(max / w, max / h);
+          w = Math.round(w * escala);
+          h = Math.round(h * escala);
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+        canvas.toBlob(function (blob) {
+          URL.revokeObjectURL(url);
+          resolve(blob || archivo);
+        }, 'image/jpeg', 0.75);
+      };
+      img.onerror = function () {
+        URL.revokeObjectURL(url);
+        resolve(archivo);
+      };
+      img.src = url;
+    });
+  }
+  const btnCamara = document.getElementById('btnAbrirCamara');
+  const btnArchivo = document.getElementById('btnAbrirArchivo');
+  const fotoLector = document.getElementById('fotoLector');
+  const archivoLector = document.getElementById('archivoLector');
+  function esPdf(archivo) {
+    const nombre = (archivo && archivo.name ? archivo.name : '').toLowerCase();
+    const tipo = (archivo && archivo.type ? archivo.type : '').toLowerCase();
+    return tipo === 'application/pdf' || nombre.endsWith('.pdf');
+  }
+  function leerArchivo(archivo) {
+    const estado = document.getElementById('lectorEstado');
+    if (btnCamara) {
+      btnCamara.disabled = true;
+      btnCamara.textContent = 'Leyendo el documento…';
+    }
+    if (btnArchivo) btnArchivo.disabled = true;
+    if (estado) estado.hidden = false;
+    const listo = esPdf(archivo) ? Promise.resolve(archivo) : comprimirFoto(archivo);
+    listo.then(function (blob) {
+      const datos = new FormData();
+      datos.append('action', 'leer_documento');
+      datos.append('foto', blob, esPdf(archivo) ? (archivo.name || 'documento.pdf') : 'boleta.jpg');
+      return fetch(window.location.href, { method: 'POST', body: datos, credentials: 'same-origin' });
+    }).then(function (resp) {
+      if (!resp.ok) throw new Error('lectura');
+      return resp.text();
+    }).then(function (html) {
+      document.open();
+      document.write(html);
+      document.close();
+    }).catch(function () {
+      if (btnCamara) {
+        btnCamara.disabled = false;
+        btnCamara.textContent = 'Abrir cámara';
+      }
+      if (btnArchivo) btnArchivo.disabled = false;
+      if (estado) estado.hidden = true;
+      alert('No se pudo leer el documento. Intente de nuevo.');
+    });
+  }
+  if (btnCamara && fotoLector) {
+    btnCamara.addEventListener('click', function () { fotoLector.click(); });
+    fotoLector.addEventListener('change', function () {
+      if (!fotoLector.files || !fotoLector.files.length) return;
+      leerArchivo(fotoLector.files[0]);
+    });
+  }
+  if (btnArchivo && archivoLector) {
+    btnArchivo.addEventListener('click', function () { archivoLector.click(); });
+    archivoLector.addEventListener('change', function () {
+      if (!archivoLector.files || !archivoLector.files.length) return;
+      leerArchivo(archivoLector.files[0]);
+    });
+  }
+  function aplicarDestino() {
+    const destino = document.getElementById('destinoCompra');
+    const modo = document.getElementById('modoCompra');
+    if (!destino || !modo) return;
+    const bodega = destino.value === 'bodega';
+    if (bodega) modo.value = 'detalle';
+    modo.querySelector('option[value="monto"]').disabled = bodega;
+    document.getElementById('bloqueCotizacion').classList.toggle('d-none', bodega);
+    const monto = modo.value === 'monto' && !bodega;
+    document.getElementById('bloqueMonto').classList.toggle('d-none', !monto);
+    document.getElementById('bloqueLineas').classList.toggle('d-none', monto);
+    const cot = document.getElementById('cotizacionImputar');
+    if (cot) cot.required = !bodega;
+    const unico = document.getElementById('montoUnico');
+    if (unico) unico.required = monto;
+  }
+  const destinoCompra = document.getElementById('destinoCompra');
+  const modoCompra = document.getElementById('modoCompra');
+  if (destinoCompra) destinoCompra.addEventListener('change', aplicarDestino);
+  if (modoCompra) modoCompra.addEventListener('change', aplicarDestino);
+  if (destinoCompra) aplicarDestino();
+
+  {% if not acceso %}
+  (function () {
+    const limiteMs = {{ (inactividad_segundos or 600) * 1000 }};
+    let ultimo = Date.now();
+    let ultimoAviso = 0;
+    let leyendo = false;
+    let cerrado = false;
+    function avisarServidor() {
+      if (Date.now() - ultimoAviso < 30000) return;
+      ultimoAviso = Date.now();
+      const datos = new FormData();
+      datos.append('action', 'actividad');
+      fetch(window.location.href, { method: 'POST', body: datos, credentials: 'same-origin' }).then(function (resp) {
+        if (resp.status === 401) {
+          cerrado = true;
+          window.location.href = window.location.pathname + '?inactividad=1';
+        }
+      }).catch(function () {});
+    }
+    function marcar() {
+      ultimo = Date.now();
+      avisarServidor();
+    }
+    function salirPorInactividad() {
+      if (cerrado || leyendo) return;
+      if (Date.now() - ultimo < limiteMs) return;
+      cerrado = true;
+      const form = document.createElement('form');
+      form.method = 'post';
+      form.action = window.location.pathname;
+      const action = document.createElement('input');
+      action.type = 'hidden';
+      action.name = 'action';
+      action.value = 'salir_inactividad';
+      form.appendChild(action);
+      document.body.appendChild(form);
+      form.submit();
+    }
+    ['click', 'keydown', 'touchstart', 'scroll', 'input', 'change'].forEach(function (ev) {
+      document.addEventListener(ev, marcar, { passive: true });
+    });
+    const estado = document.getElementById('lectorEstado');
+    if (estado) {
+      const obs = new MutationObserver(function () {
+        leyendo = !estado.hidden;
+        if (leyendo) marcar();
+      });
+      obs.observe(estado, { attributes: true, attributeFilter: ['hidden'] });
+    }
+    document.addEventListener('visibilitychange', function () {
+      if (!document.hidden) salirPorInactividad();
+    });
+    setInterval(salirPorInactividad, 5000);
+  })();
+  {% endif %}
+  </script>
+</body>
+</html>
