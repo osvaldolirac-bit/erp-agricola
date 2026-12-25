@@ -22,11 +22,13 @@ PROMPT = """Lee este documento chileno (boleta o factura), en foto o PDF, y resp
 No inventes datos. Si un campo no se lee, déjalo vacío o null.
 Los montos van en pesos chilenos, sin puntos de miles y sin signo $.
 Las fechas van como AAAA-MM-DD.
+fecha_emision es la fecha del documento.
+fecha_vencimiento es la fecha de vencimiento o de pago impresa en el documento. Si no aparece, déjala vacía. No copies la fecha de emisión.
 El RUT va con puntos y guion, por ejemplo 76.123.456-7.
 
 Clasifica la compra en uno de estos tres tipos:
 - "gastos": gasto general, servicio, repuesto, ferretería u otro gasto que no es insumo de bodega ni petróleo.
-- "insumos": productos químicos, fertilizantes, agroquímicos u otros insumos que entran a bodega.
+- "insumos": productos químicos, fertilizantes, agroquímicos u otros insumos que entran a bodega. Si las líneas son fertilizante, pesticida o agroquímico, usa insumos.
 - "petroleo": compra de petróleo, diésel o combustible.
 
 Si el documento muestra litros de combustible, ponlos en "litros". Si no, null.
@@ -37,6 +39,7 @@ JSON:
   "tipo_documento": "factura" | "boleta" | "otro",
   "numero": "",
   "fecha_emision": "",
+  "fecha_vencimiento": "",
   "proveedor": "",
   "rut_proveedor": "",
   "razon_social_comprador": "",
@@ -117,10 +120,32 @@ def contexto_config(conn, admin: bool) -> dict:
 
 
 def _norm(texto: str) -> str:
-    return " ".join((texto or "").upper().split())
+    import unicodedata
+
+    plano = unicodedata.normalize("NFKD", texto or "")
+    plano = "".join(c for c in plano if not unicodedata.combining(c))
+    plano = re.sub(r"[^A-Z0-9 ]", " ", plano.upper())
+    plano = " ".join(plano.split())
+    for sufijo in (" SPA", " S A", " SA", " LTDA", " LIMITADA", " EIRL", " E I R L"):
+        if plano.endswith(sufijo):
+            plano = plano[: -len(sufijo)].strip()
+    return plano
 
 
-def sugerir_proveedor(leido: str, proveedores: list[dict]) -> str:
+def _rut_clave(rut: str) -> str:
+    return re.sub(r"[^0-9K]", "", (rut or "").upper())
+
+
+def sugerir_proveedor(leido: str, proveedores: list[dict], rut: str = "") -> str:
+    clave_rut = _rut_clave(rut)
+    if len(clave_rut) >= 7:
+        por_rut = [
+            p["nombre"]
+            for p in proveedores
+            if _rut_clave(p.get("rut") or "") == clave_rut
+        ]
+        if len(por_rut) == 1:
+            return por_rut[0]
     objetivo = _norm(leido)
     if not objetivo:
         return ""
@@ -135,6 +160,23 @@ def sugerir_proveedor(leido: str, proveedores: list[dict]) -> str:
     if len(parciales) == 1:
         return parciales[0]
     return ""
+
+
+def _proveedores_con_rut(conn, proveedores: list[dict]) -> list[dict]:
+    ruts = {}
+    try:
+        for nombre, rut in conn.execute(
+            "SELECT nombre, COALESCE(rut, '') FROM maestra_proveedores"
+        ):
+            ruts[str(nombre or "")] = str(rut or "")
+    except Exception:
+        ruts = {}
+    out = []
+    for p in proveedores:
+        item = dict(p)
+        item["rut"] = ruts.get(p.get("nombre") or "", "")
+        out.append(item)
+    return out
 
 
 def _match_producto(conn, nombre: str) -> tuple[int | None, str]:
@@ -187,7 +229,7 @@ def contexto_lector(demo, conn) -> dict:
     try:
         from demo_web.services.native.compras import _proveedores_options
 
-        proveedores = _proveedores_options(conn)
+        proveedores = _proveedores_con_rut(conn, _proveedores_options(conn))
     except Exception:
         proveedores = []
     razones = list(getattr(demo, "RAZONES_SOCIALES_COMPRAS", []) or [])
@@ -215,7 +257,11 @@ def contexto_lector(demo, conn) -> dict:
     sugerido = ""
     razon_sug = razones[0] if razones else ""
     if lectura:
-        sugerido = sugerir_proveedor(lectura.get("proveedor") or "", proveedores)
+        sugerido = sugerir_proveedor(
+            lectura.get("proveedor") or "",
+            proveedores,
+            lectura.get("rut_proveedor") or "",
+        )
         razon_sug = _razon_sugerida(lectura, razones)
     monto = None
     if lectura:
@@ -227,6 +273,7 @@ def contexto_lector(demo, conn) -> dict:
         "lectura": lectura,
         "proveedores": proveedores,
         "proveedor_sugerido": sugerido,
+        "proveedor_en_bd": bool(sugerido),
         "razon_sugerida": razon_sug,
         "razones_sociales": razones,
         "tipos_gasto": list(getattr(demo, "TIPOS_GASTO_ALTA", []) or []),
@@ -355,6 +402,7 @@ def normalizar_lectura(data: dict) -> dict:
         "tipo_documento": codigo,
         "numero": str(data.get("numero") or "").strip(),
         "fecha_emision": _fecha_iso(data.get("fecha_emision")),
+        "fecha_vencimiento": _fecha_iso(data.get("fecha_vencimiento")),
         "proveedor": str(data.get("proveedor") or "").strip(),
         "rut_proveedor": str(data.get("rut_proveedor") or "").strip(),
         "razon_social_comprador": str(data.get("razon_social_comprador") or "").strip(),
@@ -642,6 +690,17 @@ def validar_para_pendiente(demo, conn) -> dict | None:
     nro = (request.form.get("nro_doc") or "").strip()
     if not prov:
         return {"ok": False, "msg": "El proveedor es obligatorio."}
+    try:
+        from demo_web.services.native.compras import _proveedores_options
+
+        maestros = _proveedores_con_rut(conn, _proveedores_options(conn))
+    except Exception:
+        maestros = []
+    if not any(_norm(p.get("nombre")) == _norm(prov) for p in maestros):
+        return {
+            "ok": False,
+            "msg": "El proveedor no está en la base. Pida al administrador que lo cree.",
+        }
     if not nro:
         return {"ok": False, "msg": "Ingrese el número de documento."}
     if tipo == "insumos":
