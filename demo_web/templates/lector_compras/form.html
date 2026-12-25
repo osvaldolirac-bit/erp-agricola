@@ -333,11 +333,27 @@
   });
   {% if not acceso %}
   (function () {
-    const limiteMs = {{ (inactividad_segundos or 60) * 1000 }};
+    const limiteMs = {{ (inactividad_segundos or 600) * 1000 }};
     let ultimo = Date.now();
+    let ultimoAviso = 0;
     let leyendo = false;
     let cerrado = false;
-    function marcar() { ultimo = Date.now(); }
+    function avisarServidor() {
+      if (Date.now() - ultimoAviso < 30000) return;
+      ultimoAviso = Date.now();
+      const datos = new FormData();
+      datos.append('action', 'actividad');
+      fetch("{{ url_for('lector_compras.pagina') }}", { method: 'POST', body: datos, credentials: 'same-origin' }).then(function (resp) {
+        if (resp.status === 401) {
+          cerrado = true;
+          window.location.href = "{{ url_for('lector_compras.pagina', inactividad=1) }}";
+        }
+      }).catch(function () {});
+    }
+    function marcar() {
+      ultimo = Date.now();
+      avisarServidor();
+    }
     function salirPorInactividad() {
       if (cerrado || leyendo) return;
       if (Date.now() - ultimo < limiteMs) return;
@@ -353,7 +369,7 @@
       document.body.appendChild(form);
       form.submit();
     }
-    ['click', 'keydown', 'touchstart', 'scroll', 'input'].forEach(function (ev) {
+    ['click', 'keydown', 'touchstart', 'scroll', 'input', 'change'].forEach(function (ev) {
       document.addEventListener(ev, marcar, { passive: true });
     });
     const estado = document.getElementById('lectorEstado');

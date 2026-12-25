@@ -33,7 +33,7 @@ from demo_web.services.native.compras_lector import (
 
 bp = Blueprint("lector_compras", __name__)
 
-INACTIVIDAD_SEGUNDOS = 60
+INACTIVIDAD_SEGUNDOS = 600
 CLAVE_ACTIVIDAD = "compra_link_last_activity"
 
 
@@ -225,8 +225,16 @@ def pagina():
 
     if _sesion_inactiva():
         _cerrar_sesion()
+        if request.method == "POST" and (request.form.get("action") or "") == "actividad":
+            return jsonify({"ok": False, "error": "inactividad"}), 401
         error = "La sesión se cerró por inactividad. Vuelva a entrar."
         pendiente = None
+
+    if request.method == "POST" and (request.form.get("action") or "") == "actividad":
+        if not _sesion_lista():
+            return jsonify({"ok": False, "error": "inactividad"}), 401
+        _marcar_actividad()
+        return ("", 204)
 
     if request.method == "POST" and (request.form.get("action") or "") == "entrar":
         error = _entrar()
