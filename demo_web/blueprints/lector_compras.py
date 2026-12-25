@@ -6,6 +6,8 @@ La compra queda pendiente hasta que un administrador la autoriza.
 """
 from __future__ import annotations
 
+import time
+
 from flask import (
     Blueprint,
     Response,
@@ -31,9 +33,32 @@ from demo_web.services.native.compras_lector import (
 
 bp = Blueprint("lector_compras", __name__)
 
+INACTIVIDAD_SEGUNDOS = 60
+CLAVE_ACTIVIDAD = "compra_link_last_activity"
+
 
 def _sesion_lista() -> bool:
     return bool(session.get("email") and session.get("tenant_slug"))
+
+
+def _marcar_actividad() -> None:
+    session[CLAVE_ACTIVIDAD] = time.time()
+
+
+def _sesion_inactiva() -> bool:
+    if not _sesion_lista():
+        return False
+    try:
+        ultimo = float(session.get(CLAVE_ACTIVIDAD) or 0)
+    except (TypeError, ValueError):
+        ultimo = 0
+    if ultimo <= 0:
+        return False
+    return (time.time() - ultimo) > INACTIVIDAD_SEGUNDOS
+
+
+def _cerrar_sesion() -> None:
+    session.clear()
 
 
 def _empresas_del_usuario(email: str) -> list[dict]:
@@ -132,6 +157,7 @@ def _cambiar_empresa() -> str | None:
         )
     session.pop("login_next", None)
     session["compra_link_aviso"] = f"Ahora está en {elegida.get('nombre') or slug}."
+    _marcar_actividad()
     return None
 
 
@@ -167,6 +193,7 @@ def _entrar() -> str | None:
         tenant_slug=elegido_match["slug"],
     )
     session.pop("login_next", None)
+    _marcar_actividad()
     return None
 
 
@@ -189,6 +216,18 @@ def pagina():
     aviso = None
     pendiente = session.get("lector_pendiente")
 
+    if request.method == "POST" and (request.form.get("action") or "") in {"salir", "salir_inactividad"}:
+        inactiva = (request.form.get("action") or "") == "salir_inactividad"
+        _cerrar_sesion()
+        if inactiva:
+            return redirect(url_for("lector_compras.pagina", inactividad=1))
+        return redirect(url_for("lector_compras.pagina"))
+
+    if _sesion_inactiva():
+        _cerrar_sesion()
+        error = "La sesión se cerró por inactividad. Vuelva a entrar."
+        pendiente = None
+
     if request.method == "POST" and (request.form.get("action") or "") == "entrar":
         error = _entrar()
         if not error and not session.get("lector_pendiente"):
@@ -203,6 +242,8 @@ def pagina():
             return redirect(url_for("lector_compras.pagina"))
 
     if not _sesion_lista():
+        if not error and request.args.get("inactividad") == "1":
+            error = "La sesión se cerró por inactividad. Vuelva a entrar."
         return render_template(
             "lector_compras/form.html",
             acceso=True,
@@ -211,6 +252,7 @@ def pagina():
             enlace=url_lector_publico(),
         )
 
+    _marcar_actividad()
     aviso = session.pop("compra_link_aviso", None) or aviso
     empresa = _contexto_empresa()
 
@@ -224,6 +266,7 @@ def pagina():
             error=error,
             aviso=aviso,
             enlace=url_lector_publico(),
+            inactividad_segundos=INACTIVIDAD_SEGUNDOS,
             **empresa,
         )
 
@@ -253,6 +296,7 @@ def pagina():
     finally:
         conn.close()
 
+    _marcar_actividad()
     return render_template(
         "lector_compras/form.html",
         acceso=False,
@@ -260,6 +304,7 @@ def pagina():
         error=error,
         aviso=aviso,
         enlace=url_lector_publico(),
+        inactividad_segundos=INACTIVIDAD_SEGUNDOS,
         **empresa,
         **ctx,
     )

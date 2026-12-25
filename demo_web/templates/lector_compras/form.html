@@ -38,6 +38,10 @@
         <button type="submit" class="btn btn-outline-primary w-100 mt-2">Cambiar empresa</button>
       </form>
       {% endif %}
+      <form method="post" class="mt-2">
+        <input type="hidden" name="action" value="salir">
+        <button type="submit" class="btn btn-outline-secondary w-100">Salir</button>
+      </form>
     </div>
     {% endif %}
 
@@ -327,6 +331,45 @@
       if (el.value === 'bruto' && el.checked) hidden.disabled = false;
     });
   });
+  {% if not acceso %}
+  (function () {
+    const limiteMs = {{ (inactividad_segundos or 60) * 1000 }};
+    let ultimo = Date.now();
+    let leyendo = false;
+    let cerrado = false;
+    function marcar() { ultimo = Date.now(); }
+    function salirPorInactividad() {
+      if (cerrado || leyendo) return;
+      if (Date.now() - ultimo < limiteMs) return;
+      cerrado = true;
+      const form = document.createElement('form');
+      form.method = 'post';
+      form.action = "{{ url_for('lector_compras.pagina') }}";
+      const action = document.createElement('input');
+      action.type = 'hidden';
+      action.name = 'action';
+      action.value = 'salir_inactividad';
+      form.appendChild(action);
+      document.body.appendChild(form);
+      form.submit();
+    }
+    ['click', 'keydown', 'touchstart', 'scroll', 'input'].forEach(function (ev) {
+      document.addEventListener(ev, marcar, { passive: true });
+    });
+    const estado = document.getElementById('lectorEstado');
+    if (estado) {
+      const obs = new MutationObserver(function () {
+        leyendo = !estado.hidden;
+        if (leyendo) marcar();
+      });
+      obs.observe(estado, { attributes: true, attributeFilter: ['hidden'] });
+    }
+    document.addEventListener('visibilitychange', function () {
+      if (!document.hidden) salirPorInactividad();
+    });
+    setInterval(salirPorInactividad, 5000);
+  })();
+  {% endif %}
   </script>
 </body>
 </html>
