@@ -888,6 +888,7 @@ def view(user_email: str, user_rol: str):
     if request.method == "POST":
         from demo_web.services.native.compras_lector import (
             autorizar_registro,
+            crear_proveedor_desde_lectura,
             guardar_clave,
             leer_foto,
             rechazar_registro,
@@ -930,6 +931,8 @@ def view(user_email: str, user_rol: str):
                     result = guardar_clave(conn, request.form.get("clave_gemini") or "")
             elif action == "leer_documento":
                 result = leer_foto(conn)
+            elif action == "crear_proveedor_lectura":
+                result = crear_proveedor_desde_lectura(demo, conn)
             elif action == "guardar_lectura":
                 result = registrar_pendiente(demo, conn)
             elif action == "autorizar_compra_link":
@@ -956,6 +959,7 @@ def view(user_email: str, user_rol: str):
                     extra["sec"] = "config"
                 if action in {
                     "leer_documento",
+                    "crear_proveedor_lectura",
                     "guardar_lectura",
                     "autorizar_compra_link",
                     "rechazar_compra_link",

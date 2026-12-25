@@ -21,6 +21,7 @@ from demo_web.services.demo_loader import bind_user_session, get_demo_module
 from demo_web.services.native.compras_lector import (
     SW_LECTOR,
     contexto_lector,
+    crear_proveedor_desde_lectura,
     guardar_clave,
     leer_foto,
     manifest_lector,
@@ -234,6 +235,8 @@ def pagina():
             result = None
             if action == "leer_documento":
                 result = leer_foto(conn)
+            elif action == "crear_proveedor_lectura":
+                result = crear_proveedor_desde_lectura(demo, conn)
             elif action == "guardar_lectura":
                 result = _guardar_lectura(demo, conn)
             elif action == "guardar_clave_gemini":

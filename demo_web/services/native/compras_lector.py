@@ -681,6 +681,96 @@ def _resumen_formulario(demo, tipo: str) -> str:
     return ", ".join(nombres)
 
 
+def _tipo_proveedor_lectura(tipo_compra: str) -> str:
+    if tipo_compra == "insumos":
+        return "Insumos"
+    if tipo_compra == "petroleo":
+        return "Combustible"
+    return "Proveedor"
+
+
+def _usar_proveedor_en_lectura(nombre: str, rut: str) -> None:
+    lectura = dict(session.get(SESION_LECTURA) or {})
+    lectura["proveedor"] = nombre
+    if rut:
+        lectura["rut_proveedor"] = rut
+    session[SESION_LECTURA] = lectura
+
+
+def crear_proveedor_desde_lectura(demo, conn) -> dict:
+    """Crea el proveedor leído en el documento. Lo puede hacer quien registra la compra."""
+    if demo.es_solo_lectura():
+        return {"ok": False, "msg": "Modo solo lectura: no puede crear proveedores."}
+    lectura = session.get(SESION_LECTURA) or {}
+    if not lectura:
+        return {"ok": False, "msg": "No hay un documento leído. Vuelva a subir la foto."}
+    from erp_proveedores import (
+        _nombre_en_maestra,
+        _normalizar_texto,
+        generar_codigo_proveedor,
+        migrar_maestra_proveedores,
+    )
+    from erp_rut import validar_rut_campo
+
+    migrar_maestra_proveedores(conn)
+    nom = _normalizar_texto(
+        request.form.get("nombre_proveedor") or lectura.get("proveedor") or ""
+    )
+    if not nom:
+        return {"ok": False, "msg": "El documento no trae el nombre del proveedor."}
+    rut_raw = (request.form.get("rut_proveedor") or lectura.get("rut_proveedor") or "").strip()
+    ok_rut, msg_rut, rut_fmt = validar_rut_campo(rut_raw, obligatorio=True)
+    if not ok_rut:
+        return {"ok": False, "msg": msg_rut}
+
+    try:
+        from demo_web.services.native.compras import _proveedores_options
+
+        maestros = _proveedores_con_rut(conn, _proveedores_options(conn))
+    except Exception:
+        maestros = []
+    clave = _rut_clave(rut_fmt)
+    por_rut = [
+        p for p in maestros if clave and _rut_clave(p.get("rut") or "") == clave
+    ]
+    if len(por_rut) == 1:
+        _usar_proveedor_en_lectura(por_rut[0]["nombre"], rut_fmt)
+        return {
+            "ok": True,
+            "msg": f"El RUT ya pertenece a {por_rut[0]['nombre']}. Se usará ese proveedor.",
+        }
+    existente = sugerir_proveedor(nom, maestros, rut_fmt)
+    if not existente:
+        ya = _nombre_en_maestra(conn, nom)
+        existente = str(ya) if ya else ""
+    if existente:
+        _usar_proveedor_en_lectura(existente, rut_fmt)
+        return {"ok": True, "msg": f"El proveedor ya está en la base: {existente}."}
+
+    tipo = _tipo_proveedor_lectura(str(lectura.get("tipo_compra") or ""))
+    cod = generar_codigo_proveedor(conn)
+    orden = conn.execute(
+        "SELECT COALESCE(MAX(orden), -1) + 1 FROM maestra_proveedores"
+    ).fetchone()[0]
+    conn.execute(
+        """INSERT INTO maestra_proveedores
+           (codigo, nombre, rut, contacto, email, telefono, celular, direccion,
+            tipo, activo, mail_pago, whatsapp_pago, orden, notas)
+           VALUES (?, ?, ?, '', '', '', '', '', ?, 1, 0, 0, ?, '')""",
+        (cod, nom, rut_fmt.strip(), tipo, orden),
+    )
+    conn.commit()
+    try:
+        demo.registrar_accion("MAESTRA PROV", f"Compra Link: {cod} — {nom}")
+    except Exception:
+        pass
+    _usar_proveedor_en_lectura(nom, rut_fmt)
+    return {
+        "ok": True,
+        "msg": f"Proveedor creado: {cod} — {nom}. Ya puede enviar la compra.",
+    }
+
+
 def validar_para_pendiente(demo, conn) -> dict | None:
     """Revisa el formulario sin imputar stock, estanque, CC ni Tesorería."""
     tipo = (request.form.get("tipo_compra") or "gastos").strip()
@@ -699,7 +789,7 @@ def validar_para_pendiente(demo, conn) -> dict | None:
     if not any(_norm(p.get("nombre")) == _norm(prov) for p in maestros):
         return {
             "ok": False,
-            "msg": "El proveedor no está en la base. Pida al administrador que lo cree.",
+            "msg": "El proveedor no está en la base. Créelo con los datos del documento antes de enviar.",
         }
     if not nro:
         return {"ok": False, "msg": "Ingrese el número de documento."}

@@ -86,9 +86,19 @@
       <hr>
       <h2 class="h6">Revisar antes de guardar</h2>
       {% if lectura.dudas %}<div class="alert alert-warning small">{{ lectura.dudas }}</div>{% endif %}
-      {% if lectura.proveedor %}<p class="small text-muted">Proveedor leído: {{ lectura.proveedor }}</p>{% endif %}
-      {% if not proveedor_en_bd %}
-      <div class="alert alert-warning">El proveedor no está en la base. Pida al administrador que lo cree antes de enviar esta compra.</div>
+      {% if lectura.proveedor %}<p class="small text-muted">Proveedor leído: {{ lectura.proveedor }}{% if lectura.rut_proveedor %} · {{ lectura.rut_proveedor }}{% endif %}</p>{% endif %}
+      {% if not proveedor_en_bd and lectura.proveedor %}
+      <div class="alert alert-warning">El proveedor no está en la base. ¿Quiere crearlo con los datos del documento?</div>
+      <form method="post" class="mb-3">
+        <input type="hidden" name="action" value="crear_proveedor_lectura">
+        <label class="form-label">Nombre del proveedor</label>
+        <input type="text" name="nombre_proveedor" class="form-control" value="{{ lectura.proveedor }}" required>
+        <label class="form-label mt-2">RUT</label>
+        <input type="text" name="rut_proveedor" class="form-control" value="{{ lectura.rut_proveedor or '' }}" placeholder="RUT del documento" required>
+        <button type="submit" class="btn btn-warning w-100 mt-3">Sí, crear proveedor</button>
+      </form>
+      {% elif not proveedor_en_bd %}
+      <div class="alert alert-warning">No se leyó el proveedor del documento. Vuelva a sacar la foto.</div>
       {% endif %}
       <form method="post" id="formLectura">
         <input type="hidden" name="action" value="guardar_lectura">
