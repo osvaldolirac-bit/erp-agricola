@@ -24,7 +24,6 @@ from demo_web.services.native.compras_lector import (
     SW_LECTOR,
     contexto_lector,
     crear_proveedor_desde_lectura,
-    guardar_clave,
     leer_foto,
     manifest_lector,
     registrar_pendiente,
@@ -291,10 +290,7 @@ def pagina():
             elif action == "guardar_lectura":
                 result = _guardar_lectura(demo, conn)
             elif action == "guardar_clave_gemini":
-                if not demo.es_admin() or demo.es_solo_lectura():
-                    result = {"ok": False, "msg": "Solo el administrador puede guardar la clave."}
-                else:
-                    result = guardar_clave(conn, request.form.get("clave_gemini") or "")
+                result = {"ok": False, "msg": "La clave de Gemini se guarda en Administración → API."}
             if result:
                 if result.get("ok"):
                     aviso = result.get("msg")

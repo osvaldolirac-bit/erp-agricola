@@ -108,8 +108,6 @@ def secciones_para(admin: bool) -> list[tuple[str, str]]:
         ("caja", "CAJA CHICA"),
         ("lector", "COMPRA LINK"),
     ]
-    if admin:
-        secs.append(("config", "CONFIGURACIÓN"))
     return secs
 
 
@@ -495,7 +493,7 @@ def leer_foto(conn) -> dict:
     if not clave:
         return {
             "ok": False,
-            "msg": "Falta la clave de Gemini. Un administrador la guarda en Configuración.",
+            "msg": "Falta la clave de Gemini. Un administrador la guarda en Administración → API.",
         }
     foto = request.files.get("foto")
     if not foto or not foto.filename:
