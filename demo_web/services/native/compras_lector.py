@@ -759,9 +759,13 @@ def migrar_tabla(conn) -> None:
             autorizado_en TEXT,
             rechazado_por TEXT,
             rechazado_en TEXT,
-            rechazo_motivo TEXT
+            rechazo_motivo TEXT,
+            factura_id INTEGER
         )"""
     )
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(compras_link)").fetchall()}
+    if "factura_id" not in cols:
+        conn.execute("ALTER TABLE compras_link ADD COLUMN factura_id INTEGER")
     conn.commit()
 
 
@@ -1203,6 +1207,53 @@ def contar_pendientes(conn) -> int:
     return int(row[0] or 0) if row else 0
 
 
+def _factura_imputada(conn, nro: str, proveedor: str) -> int | None:
+    nro = (nro or "").strip()
+    proveedor = (proveedor or "").strip()
+    if not nro or not proveedor:
+        return None
+    row = conn.execute(
+        """SELECT id FROM facturas
+           WHERE TRIM(COALESCE(nro_documento, '')) = ?
+             AND TRIM(COALESCE(proveedor, '')) = ?
+             AND IFNULL(nro_documento, '') NOT LIKE '%_P'
+           ORDER BY id DESC LIMIT 1""",
+        (nro, proveedor),
+    ).fetchone()
+    return int(row[0]) if row else None
+
+
+def origenes_compra_link(conn) -> dict:
+    """Facturas imputadas desde Compra Link y el usuario que las envió."""
+    migrar_tabla(conn)
+    por_id: dict[int, str] = {}
+    por_doc: dict[tuple[str, str], str] = {}
+    rows = conn.execute(
+        """SELECT factura_id, nro_doc, proveedor, usuario
+           FROM compras_link
+           WHERE estado='autorizado'"""
+    ).fetchall()
+    for factura_id, nro, proveedor, usuario in rows:
+        quien = str(usuario or "").strip()
+        if factura_id:
+            por_id[int(factura_id)] = quien
+        clave = (str(nro or "").strip(), str(proveedor or "").strip().lower())
+        if clave[0] and clave[1]:
+            por_doc[clave] = quien
+    return {"por_id": por_id, "por_doc": por_doc}
+
+
+def usuario_compra_link(origenes: dict, factura_id: int, nro: str, proveedor: str) -> str | None:
+    por_id = origenes.get("por_id") or {}
+    if int(factura_id or 0) in por_id:
+        return str(por_id[int(factura_id)] or "")
+    clave = ((nro or "").strip(), (proveedor or "").strip().lower())
+    por_doc = origenes.get("por_doc") or {}
+    if clave[0] and clave in por_doc:
+        return str(por_doc[clave] or "")
+    return None
+
+
 def imputar_formulario(demo, conn, payload: list) -> dict:
     from flask import current_app
     from werkzeug.datastructures import MultiDict
@@ -1235,7 +1286,7 @@ def autorizar_registro(demo, conn, codigo: str, usuario: str) -> dict:
         return {"ok": False, "msg": "Código inválido."}
     migrar_tabla(conn)
     row = conn.execute(
-        "SELECT estado, payload FROM compras_link WHERE codigo=?",
+        "SELECT estado, payload, nro_doc, proveedor FROM compras_link WHERE codigo=?",
         (codigo,),
     ).fetchone()
     if not row:
@@ -1276,11 +1327,12 @@ def autorizar_registro(demo, conn, codigo: str, usuario: str) -> dict:
         )
         conn.commit()
         return result or {"ok": False, "msg": f"No se pudo imputar {codigo}."}
+    factura_id = _factura_imputada(conn, str(row[2] or ""), str(row[3] or ""))
     conn.execute(
         """UPDATE compras_link
-           SET estado='autorizado', autorizado_por=?, autorizado_en=?
+           SET estado='autorizado', autorizado_por=?, autorizado_en=?, factura_id=?
            WHERE codigo=?""",
-        (usuario, fh, codigo),
+        (usuario, fh, factura_id, codigo),
     )
     conn.commit()
     try:

@@ -55,7 +55,7 @@
           <tr>
             <th style="min-width:9rem">Correlativo</th>
             <th>N° Doc</th><th>Proveedor</th><th>Razón social</th><th>Fecha</th>
-            <th>Tipo</th><th>Tipo gasto CC</th><th>Concepto</th><th>Monto</th>
+            <th>Tipo</th><th>Tipo gasto CC</th><th>Concepto</th><th>Monto</th><th>Compra Link</th>
           </tr>
         </thead>
         <tbody>
@@ -95,6 +95,7 @@
             <td>{{ row.tipo_gasto_cc }}</td>
             <td class="small">{{ row.concepto }}</td>
             <td class="fw-semibold">{{ row.monto_total }}</td>
+            <td class="small">{% if row.compra_link %}Sí · {{ row.compra_link_usuario or 'usuario' }}{% else %}—{% endif %}</td>
           </tr>
           {% endfor %}
         </tbody>

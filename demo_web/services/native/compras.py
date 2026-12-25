@@ -164,11 +164,17 @@ def _historial(demo, conn) -> dict:
         params.extend([like, like, like, like, like])
     sql += " ORDER BY id DESC"
     df = pd.read_sql_query(sql, conn, params=params)
+    from demo_web.services.native.compras_lector import origenes_compra_link, usuario_compra_link
+
+    origenes_link = origenes_compra_link(conn)
 
     siguientes_por_razon: dict[str, str] = {}
     rows = []
     for _, r in df.iterrows():
         nro = str(r["nro_documento"] or "").strip()
+        usuario_link = usuario_compra_link(
+            origenes_link, int(r["id"]), nro, str(r["proveedor"] or "")
+        )
         es_interno = _es_documento_interno(nro)
         folio = "" if es_interno else (r["folio_interno"] or "").strip()
         razon = str(r["razon_social"] or "").strip()
@@ -192,6 +198,8 @@ def _historial(demo, conn) -> dict:
                 "concepto_full": r["concepto"] or "",
                 "monto_total": demo.f_peso(r["monto_total"]),
                 "monto_raw": float(r["monto_total"] or 0),
+                "compra_link": usuario_link is not None,
+                "compra_link_usuario": usuario_link or "",
             }
         )
     pdf_url = None
@@ -209,6 +217,17 @@ def _historial(demo, conn) -> dict:
                 "monto_total": "MONTO BRUTO",
             }
         ).copy()
+        df_pdf["COMPRA LINK"] = [
+            (
+                f"Sí · {usuario_compra_link(origenes_link, int(r['id']), str(r['nro_documento'] or ''), str(r['proveedor'] or ''))}"
+                if usuario_compra_link(
+                    origenes_link, int(r["id"]), str(r["nro_documento"] or ""), str(r["proveedor"] or "")
+                )
+                is not None
+                else "—"
+            )
+            for _, r in df.iterrows()
+        ]
         cols_pdf = [
             "CORRELATIVO",
             "N° DOCUMENTO",
@@ -219,6 +238,7 @@ def _historial(demo, conn) -> dict:
             "TIPO GASTO CC",
             "DETALLE / CONCEPTO",
             "MONTO BRUTO",
+            "COMPRA LINK",
         ]
         cols_pdf = [c for c in cols_pdf if c in df_pdf.columns]
         blob = demo.generar_pdf_blob(
