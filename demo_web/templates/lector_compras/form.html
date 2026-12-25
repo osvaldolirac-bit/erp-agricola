@@ -1,0 +1,391 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <title>Compra Link</title>
+  <link rel="manifest" href="{{ url_for('lector_compras.pagina', manifest=1) }}">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Compra Link">
+  <meta name="theme-color" content="#0d6efd">
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+  <link href="{{ url_for('static', filename='css/salida-link.css') }}?v={{ static_version|default('') }}" rel="stylesheet">
+</head>
+<body class="salida-petroleo-body">
+  <main class="salida-petroleo-page">
+    <header class="salida-petroleo-header">
+      <div class="salida-petroleo-icon" aria-hidden="true">📷</div>
+      <h1>Compra Link</h1>
+      <p>Foto o PDF de boleta o factura. Revise y envíe. Queda pendiente hasta que un administrador autorice.</p>
+    </header>
+
+    {% if error %}<div class="alert alert-danger py-2">{{ error }}</div>{% endif %}
+    {% if aviso %}<div class="alert alert-success py-2">{{ aviso }}</div>{% endif %}
+
+    {% if not acceso %}
+    <div class="mb-3">
+      <p class="small mb-1">Empresa: <strong>{{ empresa_actual }}</strong></p>
+      {% if usuario_email %}<p class="small text-muted mb-2">{{ usuario_email }}</p>{% endif %}
+      {% if empresas_cambio %}
+      <form method="post" class="salida-petroleo-form">
+        <input type="hidden" name="action" value="cambiar_empresa">
+        <label class="form-label" for="tenant_slug">Cambiar empresa</label>
+        <select id="tenant_slug" name="tenant_slug" class="form-select" required>
+          {% for op in empresas_cambio %}
+          <option value="{{ op.slug }}">{{ op.nombre }}</option>
+          {% endfor %}
+        </select>
+        <button type="submit" class="btn btn-outline-primary w-100 mt-2">Cambiar empresa</button>
+      </form>
+      {% endif %}
+      <form method="post" class="mt-2">
+        <input type="hidden" name="action" value="salir">
+        <button type="submit" class="btn btn-outline-secondary w-100">Salir</button>
+      </form>
+    </div>
+    {% endif %}
+
+    {% if acceso %}
+      {% if pendiente %}
+      <form method="post" class="salida-petroleo-form">
+        <input type="hidden" name="action" value="entrar">
+        <label class="form-label" for="tenant_slug">Empresa</label>
+        <select id="tenant_slug" name="tenant_slug" class="form-select form-select-lg" required>
+          {% for op in pendiente.options %}
+          <option value="{{ op.slug }}">{{ op.nombre }}</option>
+          {% endfor %}
+        </select>
+        <button type="submit" class="btn btn-primary btn-lg w-100 mt-3">Entrar</button>
+      </form>
+      {% else %}
+      <p class="small text-muted">La primera vez use el correo y la clave del ERP. Después el ícono abre la cámara.</p>
+      <form method="post" class="salida-petroleo-form" autocomplete="on">
+        <input type="hidden" name="action" value="entrar">
+        <label class="form-label" for="email">Correo</label>
+        <input id="email" name="email" type="email" class="form-control form-control-lg" required autofocus>
+        <label class="form-label mt-2" for="password">Clave</label>
+        <input id="password" name="password" type="password" class="form-control form-control-lg" required>
+        <button type="submit" class="btn btn-primary btn-lg w-100 mt-3">Entrar</button>
+      </form>
+      {% endif %}
+
+    {% elif sin_permiso %}
+      <div class="alert alert-warning">Su usuario no tiene acceso a Compras.</div>
+
+    {% else %}
+      {% if not clave_gemini_guardada %}
+      <div class="alert alert-warning">Falta la clave de Gemini. Un administrador la guarda en Compras → Configuración.</div>
+      {% endif %}
+
+      <form method="post" enctype="multipart/form-data">
+        <input type="hidden" name="action" value="leer_documento">
+        <input type="file" name="foto" id="fotoLector" class="d-none" accept="image/*" capture="environment">
+        <input type="file" id="archivoLector" class="d-none" accept="image/*,application/pdf,.pdf">
+        <button type="button" class="btn btn-primary btn-lg w-100" id="btnAbrirCamara" {% if not clave_gemini_guardada %}disabled{% endif %}>Abrir cámara</button>
+        <button type="button" class="btn btn-outline-primary btn-lg w-100 mt-2" id="btnAbrirArchivo" {% if not clave_gemini_guardada %}disabled{% endif %}>Abrir fotos o PDF</button>
+        <p class="small text-muted mt-2 mb-0" id="lectorEstado" hidden>Leyendo el documento…</p>
+      </form>
+
+      {% if lectura %}
+      <hr>
+      <h2 class="h6">Revisar antes de guardar</h2>
+      {% if lectura.dudas %}<div class="alert alert-warning small">{{ lectura.dudas }}</div>{% endif %}
+      {% if lectura.proveedor %}<p class="small text-muted">Proveedor leído: {{ lectura.proveedor }}{% if lectura.rut_proveedor %} · {{ lectura.rut_proveedor }}{% endif %}</p>{% endif %}
+      {% if cliente_leido or cliente_rut %}<p class="small text-muted">Cliente leído: {{ cliente_leido or 'Sin nombre' }}{% if cliente_rut %} · {{ cliente_rut }}{% endif %}</p>{% endif %}
+      {% if cliente_alerta %}
+      <div class="alert alert-warning">{{ cliente_alerta }}</div>
+      {% endif %}
+      {% if not proveedor_en_bd and lectura.proveedor %}
+      <div class="alert alert-warning">El proveedor no está en la base. ¿Quiere crearlo con los datos del documento?</div>
+      <form method="post" class="mb-3">
+        <input type="hidden" name="action" value="crear_proveedor_lectura">
+        <label class="form-label">Nombre del proveedor</label>
+        <input type="text" name="nombre_proveedor" class="form-control" value="{{ lectura.proveedor }}" required>
+        <label class="form-label mt-2">RUT</label>
+        <input type="text" name="rut_proveedor" class="form-control" value="{{ lectura.rut_proveedor or '' }}" placeholder="RUT del documento" required>
+        <button type="submit" class="btn btn-warning w-100 mt-3">Sí, crear proveedor</button>
+      </form>
+      {% elif not proveedor_en_bd %}
+      <div class="alert alert-warning">No se leyó el proveedor del documento. Vuelva a sacar la foto.</div>
+      {% endif %}
+      <form method="post" id="formLectura">
+        <input type="hidden" name="action" value="guardar_lectura">
+        <input type="hidden" name="iva_bruto" id="lectorIvaBruto" value="1">
+        <label class="form-label">Tipo de compra</label>
+        <select name="tipo_compra" id="lectorTipo" class="form-select">
+          <option value="gastos" {% if lectura.tipo_compra == 'gastos' %}selected{% endif %}>Gastos varios</option>
+          <option value="insumos" {% if lectura.tipo_compra == 'insumos' %}selected{% endif %}>Insumos bodega</option>
+          <option value="petroleo" {% if lectura.tipo_compra == 'petroleo' %}selected{% endif %}>Petróleo</option>
+        </select>
+        <label class="form-label mt-2">Tipo de documento</label>
+        <select name="tipo_documento" class="form-select">
+          {% for codigo, nombre in tipos_documento_lector %}
+          <option value="{{ codigo }}" {% if lectura.tipo_documento == codigo %}selected{% endif %}>{{ nombre }}</option>
+          {% endfor %}
+        </select>
+        <label class="form-label mt-2">N° documento</label>
+        <input type="text" name="nro_doc" class="form-control" value="{{ lectura.numero }}" required>
+        <label class="form-label mt-2">Proveedor</label>
+        {% if proveedor_en_bd %}
+        <input type="hidden" name="proveedor" value="{{ proveedor_sugerido }}">
+        <p class="form-control bg-light mb-0">{{ proveedor_sugerido }}</p>
+        {% else %}
+        <p class="form-control bg-light mb-0">{{ lectura.proveedor or 'No leído' }}</p>
+        {% endif %}
+        <label class="form-label mt-2">Emisión</label>
+        <input type="date" name="fecha_emision" class="form-control" value="{{ lectura.fecha_emision or hoy }}" required>
+        <label class="form-label mt-2">Vence</label>
+        <input type="date" name="fecha_vence" class="form-control" value="{{ lectura.fecha_vencimiento or '' }}" required>
+        <label class="form-label mt-2">Razón social</label>
+        <select name="razon_social" class="form-select">
+          {% for r in razones_sociales %}
+          <option value="{{ r }}" {% if r == razon_sugerida %}selected{% endif %}>{{ r }}</option>
+          {% endfor %}
+        </select>
+        <label class="form-label mt-2">Concepto</label>
+        <input type="text" name="concepto" class="form-control" value="{{ lectura.concepto }}">
+
+        <div id="lectorMontoBox" class="mt-3">
+          <label class="form-label">Neto ($)</label>
+          <input type="number" name="neto" id="lectorNeto" class="form-control" min="0" step="any" value="{{ lectura.neto if lectura.neto is not none else '' }}">
+          <label class="form-label mt-2">IVA ($)</label>
+          <input type="number" name="iva" id="lectorIva" class="form-control" min="0" step="any" value="{{ lectura.iva if lectura.iva is not none else '' }}">
+          <label class="form-label mt-2">Total ($)</label>
+          <input type="number" name="monto" id="lectorMonto" class="form-control" min="0" step="any" value="{{ lectura.total if lectura.total is not none else (monto_sugerido or '') }}" required>
+        </div>
+
+        <div id="lectorGastos" class="mt-3{% if lectura.tipo_compra != 'gastos' %} d-none{% endif %}">
+          <label class="form-label">Tipo de gasto</label>
+          <select name="tipo_gasto" class="form-select">
+            {% for t in tipos_gasto %}<option value="{{ t }}">{{ t }}</option>{% endfor %}
+          </select>
+          <div class="form-check mt-2">
+            <input class="form-check-input" type="radio" name="imputacion" id="lectorImpBruto" value="bruto">
+            <label class="form-check-label" for="lectorImpBruto">Imputa bruto</label>
+          </div>
+          <div class="form-check">
+            <input class="form-check-input" type="radio" name="imputacion" id="lectorImpNeto" value="neto">
+            <label class="form-check-label" for="lectorImpNeto">Imputa neto</label>
+          </div>
+          <label class="form-label mt-2">Centros de costo</label>
+          {% for cc in centros_costo %}
+          <div class="form-check">
+            <input class="form-check-input" type="checkbox" name="cc_{{ cc }}" value="1" id="lector_cc_{{ loop.index }}">
+            <label class="form-check-label" for="lector_cc_{{ loop.index }}">{{ cc }}</label>
+          </div>
+          {% endfor %}
+        </div>
+
+        <div id="lectorPetroleo" class="mt-3{% if lectura.tipo_compra != 'petroleo' %} d-none{% endif %}">
+          <div class="alert alert-info small">Confirme litros, neto, IVA y total. Quedan pendientes hasta que un administrador autorice.</div>
+          <label class="form-label">Litros</label>
+          <input type="number" name="litros" id="lectorLitros" class="form-control" min="0" step="0.01" value="{{ lectura.litros or '' }}">
+        </div>
+
+        <div id="lectorInsumos" class="mt-3{% if lectura.tipo_compra != 'insumos' %} d-none{% endif %}">
+          <p class="small text-muted">Sin centro de costo. El stock y el PMP suben cuando un administrador autoriza. El precio es neto unitario.</p>
+          <input type="hidden" name="n_lineas" value="{{ lectura.lineas|length }}">
+          {% for ln in lectura.lineas %}
+          <label class="form-label mt-2">Producto</label>
+          <input type="text" name="linea_nombre_{{ loop.index0 }}" class="form-control" value="{{ ln.producto_bodega or ln.descripcion }}">
+          <label class="form-label mt-1">Cantidad</label>
+          <input type="number" name="linea_cant_{{ loop.index0 }}" class="form-control" min="0" step="any" value="{{ ln.cantidad }}">
+          <label class="form-label mt-1">Unidad</label>
+          <input type="text" name="linea_um_{{ loop.index0 }}" class="form-control" value="{{ ln.unidad }}">
+          <label class="form-label mt-1">Neto unitario</label>
+          <input type="number" name="linea_neto_{{ loop.index0 }}" class="form-control" min="0" step="any" value="{{ ln.precio_unitario or '' }}">
+          {% else %}
+          <div class="alert alert-warning small">No se leyeron líneas. Cambie el tipo o vuelva a sacar la foto.</div>
+          {% endfor %}
+        </div>
+
+        {% if cliente_alerta %}
+        <div class="form-check mt-3">
+          <input class="form-check-input" type="checkbox" name="confirmar_cliente" value="1" id="confirmarCliente" required>
+          <label class="form-check-label" for="confirmarCliente">Sí, seguir con la compra</label>
+        </div>
+        {% endif %}
+        <button type="submit" class="btn btn-primary btn-lg w-100 mt-3" {% if not proveedor_en_bd %}disabled{% endif %}>Enviar para autorización</button>
+      </form>
+      {% endif %}
+    {% endif %}
+  </main>
+  <script>
+  function comprimirFoto(archivo) {
+    return new Promise(function (resolve) {
+      const url = URL.createObjectURL(archivo);
+      const img = new Image();
+      img.onload = function () {
+        const max = 1600;
+        let w = img.width;
+        let h = img.height;
+        if (w > max || h > max) {
+          const escala = Math.min(max / w, max / h);
+          w = Math.round(w * escala);
+          h = Math.round(h * escala);
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+        canvas.toBlob(function (blob) {
+          URL.revokeObjectURL(url);
+          resolve(blob || archivo);
+        }, 'image/jpeg', 0.75);
+      };
+      img.onerror = function () {
+        URL.revokeObjectURL(url);
+        resolve(archivo);
+      };
+      img.src = url;
+    });
+  }
+  const btnCamara = document.getElementById('btnAbrirCamara');
+  const btnArchivo = document.getElementById('btnAbrirArchivo');
+  const fotoLector = document.getElementById('fotoLector');
+  const archivoLector = document.getElementById('archivoLector');
+  function esPdf(archivo) {
+    const nombre = (archivo && archivo.name ? archivo.name : '').toLowerCase();
+    const tipo = (archivo && archivo.type ? archivo.type : '').toLowerCase();
+    return tipo === 'application/pdf' || nombre.endsWith('.pdf');
+  }
+  function leerArchivo(archivo) {
+    const estado = document.getElementById('lectorEstado');
+    if (btnCamara) {
+      btnCamara.disabled = true;
+      btnCamara.textContent = 'Leyendo el documento…';
+    }
+    if (btnArchivo) btnArchivo.disabled = true;
+    if (estado) estado.hidden = false;
+    const listo = esPdf(archivo) ? Promise.resolve(archivo) : comprimirFoto(archivo);
+    listo.then(function (blob) {
+      const datos = new FormData();
+      datos.append('action', 'leer_documento');
+      datos.append('foto', blob, esPdf(archivo) ? (archivo.name || 'documento.pdf') : 'boleta.jpg');
+      return fetch(window.location.href, { method: 'POST', body: datos, credentials: 'same-origin' });
+    }).then(function (resp) {
+      if (!resp.ok) throw new Error('lectura');
+      return resp.text();
+    }).then(function (html) {
+      document.open();
+      document.write(html);
+      document.close();
+    }).catch(function () {
+      if (btnCamara) {
+        btnCamara.disabled = false;
+        btnCamara.textContent = 'Abrir cámara';
+      }
+      if (btnArchivo) btnArchivo.disabled = false;
+      if (estado) estado.hidden = true;
+      alert('No se pudo leer el documento. Intente de nuevo.');
+    });
+  }
+  if (btnCamara && fotoLector) {
+    btnCamara.addEventListener('click', function () { fotoLector.click(); });
+    fotoLector.addEventListener('change', function () {
+      if (!fotoLector.files || !fotoLector.files.length) return;
+      leerArchivo(fotoLector.files[0]);
+    });
+  }
+  if (btnArchivo && archivoLector) {
+    btnArchivo.addEventListener('click', function () { archivoLector.click(); });
+    archivoLector.addEventListener('change', function () {
+      if (!archivoLector.files || !archivoLector.files.length) return;
+      leerArchivo(archivoLector.files[0]);
+    });
+  }
+  if ('serviceWorker' in navigator && btnCamara) {
+    navigator.serviceWorker.register("{{ url_for('lector_compras.pagina', sw=1) }}", { scope: "{{ url_for('lector_compras.pagina') }}" }).catch(function () {});
+  }
+  function aplicarTipoLector() {
+    const tipo = document.getElementById('lectorTipo');
+    if (!tipo) return;
+    const gastos = document.getElementById('lectorGastos');
+    gastos.classList.toggle('d-none', tipo.value !== 'gastos');
+    gastos.querySelectorAll('input, select').forEach(function (el) {
+      el.disabled = tipo.value !== 'gastos';
+    });
+    document.getElementById('lectorPetroleo').classList.toggle('d-none', tipo.value !== 'petroleo');
+    document.getElementById('lectorInsumos').classList.toggle('d-none', tipo.value !== 'insumos');
+    const monto = document.getElementById('lectorMonto');
+    const litros = document.getElementById('lectorLitros');
+    if (monto) {
+      monto.disabled = false;
+      monto.required = true;
+    }
+    if (litros) litros.required = tipo.value === 'petroleo';
+    document.querySelectorAll('input[name="imputacion"]').forEach(function (el) {
+      el.required = tipo.value === 'gastos';
+    });
+  }
+  const lectorTipo = document.getElementById('lectorTipo');
+  if (lectorTipo) {
+    lectorTipo.addEventListener('change', aplicarTipoLector);
+    aplicarTipoLector();
+  }
+  document.querySelectorAll('input[name="imputacion"]').forEach(function (el) {
+    el.addEventListener('change', function () {
+      const hidden = document.getElementById('lectorIvaBruto');
+      if (!hidden) return;
+      if (el.value === 'neto' && el.checked) hidden.disabled = true;
+      if (el.value === 'bruto' && el.checked) hidden.disabled = false;
+    });
+  });
+  {% if not acceso %}
+  (function () {
+    const limiteMs = {{ (inactividad_segundos or 600) * 1000 }};
+    let ultimo = Date.now();
+    let ultimoAviso = 0;
+    let leyendo = false;
+    let cerrado = false;
+    function avisarServidor() {
+      if (Date.now() - ultimoAviso < 30000) return;
+      ultimoAviso = Date.now();
+      const datos = new FormData();
+      datos.append('action', 'actividad');
+      fetch("{{ url_for('lector_compras.pagina') }}", { method: 'POST', body: datos, credentials: 'same-origin' }).then(function (resp) {
+        if (resp.status === 401) {
+          cerrado = true;
+          window.location.href = "{{ url_for('lector_compras.pagina', inactividad=1) }}";
+        }
+      }).catch(function () {});
+    }
+    function marcar() {
+      ultimo = Date.now();
+      avisarServidor();
+    }
+    function salirPorInactividad() {
+      if (cerrado || leyendo) return;
+      if (Date.now() - ultimo < limiteMs) return;
+      cerrado = true;
+      const form = document.createElement('form');
+      form.method = 'post';
+      form.action = "{{ url_for('lector_compras.pagina') }}";
+      const action = document.createElement('input');
+      action.type = 'hidden';
+      action.name = 'action';
+      action.value = 'salir_inactividad';
+      form.appendChild(action);
+      document.body.appendChild(form);
+      form.submit();
+    }
+    ['click', 'keydown', 'touchstart', 'scroll', 'input', 'change'].forEach(function (ev) {
+      document.addEventListener(ev, marcar, { passive: true });
+    });
+    const estado = document.getElementById('lectorEstado');
+    if (estado) {
+      const obs = new MutationObserver(function () {
+        leyendo = !estado.hidden;
+        if (leyendo) marcar();
+      });
+      obs.observe(estado, { attributes: true, attributeFilter: ['hidden'] });
+    }
+    document.addEventListener('visibilitychange', function () {
+      if (!document.hidden) salirPorInactividad();
+    });
+    setInterval(salirPorInactividad, 5000);
+  })();
+  {% endif %}
+  </script>
+</body>
+</html>

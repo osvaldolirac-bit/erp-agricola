@@ -209,6 +209,12 @@ def build_menu(user_email: str, rol: str) -> list[dict]:
             opts = aplicar_badge_menu_maquinaria(opts, conn)
         except Exception:
             pass
+        try:
+            from demo_web.services.native.compras_lector import contar_pendientes
+
+            badge_compras = int(contar_pendientes(conn) or 0)
+        except Exception:
+            badge_compras = 0
     finally:
         conn.close()
 
@@ -254,12 +260,13 @@ def build_menu(user_email: str, rol: str) -> list[dict]:
     for label, key in opts.items():
         endpoint = slug_map.get(key)
         if endpoint:
-            items.append(
-                {
-                    "label": label,
-                    "key": key,
-                    "endpoint": endpoint,
-                    "icon": icon_map.get(key, "bi-circle"),
-                }
-            )
+            item = {
+                "label": label,
+                "key": key,
+                "endpoint": endpoint,
+                "icon": icon_map.get(key, "bi-circle"),
+            }
+            if key == "Compras" and badge_compras > 0:
+                item["badge_count"] = badge_compras
+            items.append(item)
     return items

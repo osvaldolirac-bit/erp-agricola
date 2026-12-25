@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import pandas as pd
-from flask import flash, render_template, request, session, url_for
+from flask import flash, redirect, render_template, request, session, url_for
 
 from demo_web.services.demo_loader import bind_user_session, get_demo_module
 from demo_web.services.module_runner import redirect_module, store_pdf
@@ -164,11 +164,17 @@ def _historial(demo, conn) -> dict:
         params.extend([like, like, like, like, like])
     sql += " ORDER BY id DESC"
     df = pd.read_sql_query(sql, conn, params=params)
+    from demo_web.services.native.compras_lector import origenes_compra_link, usuario_compra_link
+
+    origenes_link = origenes_compra_link(conn)
 
     siguientes_por_razon: dict[str, str] = {}
     rows = []
     for _, r in df.iterrows():
         nro = str(r["nro_documento"] or "").strip()
+        usuario_link = usuario_compra_link(
+            origenes_link, int(r["id"]), nro, str(r["proveedor"] or "")
+        )
         es_interno = _es_documento_interno(nro)
         folio = "" if es_interno else (r["folio_interno"] or "").strip()
         razon = str(r["razon_social"] or "").strip()
@@ -192,6 +198,8 @@ def _historial(demo, conn) -> dict:
                 "concepto_full": r["concepto"] or "",
                 "monto_total": demo.f_peso(r["monto_total"]),
                 "monto_raw": float(r["monto_total"] or 0),
+                "compra_link": usuario_link is not None,
+                "compra_link_usuario": usuario_link or "",
             }
         )
     pdf_url = None
@@ -209,6 +217,17 @@ def _historial(demo, conn) -> dict:
                 "monto_total": "MONTO BRUTO",
             }
         ).copy()
+        df_pdf["COMPRA LINK"] = [
+            (
+                f"Sí · {usuario_compra_link(origenes_link, int(r['id']), str(r['nro_documento'] or ''), str(r['proveedor'] or ''))}"
+                if usuario_compra_link(
+                    origenes_link, int(r["id"]), str(r["nro_documento"] or ""), str(r["proveedor"] or "")
+                )
+                is not None
+                else "—"
+            )
+            for _, r in df.iterrows()
+        ]
         cols_pdf = [
             "CORRELATIVO",
             "N° DOCUMENTO",
@@ -219,6 +238,7 @@ def _historial(demo, conn) -> dict:
             "TIPO GASTO CC",
             "DETALLE / CONCEPTO",
             "MONTO BRUTO",
+            "COMPRA LINK",
         ]
         cols_pdf = [c for c in cols_pdf if c in df_pdf.columns]
         blob = demo.generar_pdf_blob(
@@ -827,22 +847,37 @@ def _post_eliminar_factura(demo, conn) -> dict:
 
 
 def gather_compras(user_email: str, user_rol: str) -> dict:
+    from demo_web.services.native.compras_lector import (
+        contexto_config,
+        contexto_lector,
+        secciones_para,
+    )
+
     demo = get_demo_module()
     bind_user_session(user_email, user_rol)
+    admin = bool(demo.es_admin()) and not bool(demo.es_solo_lectura())
+    secciones = secciones_para(admin)
     sec = request.args.get("sec", "historial")
-    if sec not in {k for k, _ in SECCIONES}:
+    if sec not in {k for k, _ in secciones}:
         sec = "historial"
 
     conn = demo.conectar_db()
     try:
         demo._migrar_tipo_gasto_operacional(conn)
-        ctx: dict = {"secciones": SECCIONES, "sec_activa": sec}
+        ctx: dict = {"secciones": secciones, "sec_activa": sec}
         if sec == "historial":
             ctx.update(_historial(demo, conn))
         elif sec == "ingreso":
             ctx.update(_gather_ingreso(demo, conn))
         elif sec == "caja":
             ctx.update(_caja_chica(demo, conn, user_email))
+        elif sec == "lector":
+            from demo_web.services.native.compras_lector import url_lector_publico
+
+            ctx.update(contexto_lector(demo, conn))
+            ctx["lector_url"] = url_lector_publico()
+        elif sec == "config":
+            ctx.update(contexto_config(conn, admin))
         return ctx
     finally:
         conn.close()
@@ -855,7 +890,31 @@ def view(user_email: str, user_rol: str):
     sec = request.args.get("sec", "historial")
     modo = request.args.get("modo") or request.form.get("modo", "gastos")
 
+    if request.args.get("lector_manifest") == "1":
+        from flask import jsonify
+
+        from demo_web.services.native.compras_lector import manifest_lector
+
+        start = url_for("modules.compras", sec="lector")
+        icon = url_for("static", filename="apple-touch-icon.png")
+        return jsonify(manifest_lector(start, icon))
+    if request.args.get("lector_sw") == "1":
+        from flask import Response
+
+        from demo_web.services.native.compras_lector import SW_LECTOR
+
+        return Response(SW_LECTOR, mimetype="application/javascript")
+
     if request.method == "POST":
+        from demo_web.services.native.compras_lector import (
+            autorizar_registro,
+            crear_proveedor_desde_lectura,
+            guardar_clave,
+            leer_foto,
+            rechazar_registro,
+            registrar_pendiente,
+        )
+
         action = request.form.get("action", "")
         conn = demo.conectar_db()
         try:
@@ -885,6 +944,29 @@ def view(user_email: str, user_rol: str):
                 result = _post_corregir_factura(demo, conn)
             elif action == "eliminar_factura":
                 result = _post_eliminar_factura(demo, conn)
+            elif action == "guardar_clave_gemini":
+                if not demo.es_admin() or demo.es_solo_lectura():
+                    result = {"ok": False, "msg": "Solo el administrador puede guardar la clave."}
+                else:
+                    result = guardar_clave(conn, request.form.get("clave_gemini") or "")
+            elif action == "leer_documento":
+                result = leer_foto(conn)
+            elif action == "crear_proveedor_lectura":
+                result = crear_proveedor_desde_lectura(demo, conn)
+            elif action == "guardar_lectura":
+                result = registrar_pendiente(demo, conn)
+            elif action == "autorizar_compra_link":
+                result = autorizar_registro(
+                    demo, conn, request.form.get("codigo") or "", user_email
+                )
+            elif action == "rechazar_compra_link":
+                result = rechazar_registro(
+                    demo,
+                    conn,
+                    request.form.get("codigo") or "",
+                    user_email,
+                    request.form.get("motivo") or "",
+                )
 
             if result:
                 flash(result["msg"], "success" if result["ok"] else "danger")
@@ -893,6 +975,16 @@ def view(user_email: str, user_rol: str):
                     extra["modo"] = modo
                 if action == "caja_mov":
                     extra["encargado"] = request.form.get("encargado_id", "")
+                if action in {"guardar_clave_gemini"}:
+                    extra["sec"] = "config"
+                if action in {
+                    "leer_documento",
+                    "crear_proveedor_lectura",
+                    "guardar_lectura",
+                    "autorizar_compra_link",
+                    "rechazar_compra_link",
+                }:
+                    extra["sec"] = "lector"
                 if action in {"corregir_factura", "eliminar_factura", "asignar_folio_interno"}:
                     extra["sec"] = "historial"
                     for k in ("q", "desde", "hasta"):

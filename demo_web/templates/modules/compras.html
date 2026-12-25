@@ -2,6 +2,14 @@
 {% from "partials/nav_modulo.html" import nav_modulo %}
 {% from "partials/pdf_button.html" import pdf_btn %}
 {% block title %}Compras — {{ erp_title|default('ERP') }}{% endblock %}
+{% block extra_head %}
+{% if sec_activa == 'lector' %}
+<link rel="manifest" href="{{ url_for('modules.compras', sec='lector', lector_manifest=1) }}">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Compra Link">
+<meta name="theme-color" content="#0d6efd">
+{% endif %}
+{% endblock %}
 {% block content %}
 <div class="container-fluid py-3">
   <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
@@ -47,7 +55,7 @@
           <tr>
             <th style="min-width:9rem">Correlativo</th>
             <th>N° Doc</th><th>Proveedor</th><th>Razón social</th><th>Fecha</th>
-            <th>Tipo</th><th>Tipo gasto CC</th><th>Concepto</th><th>Monto</th>
+            <th>Tipo</th><th>Tipo gasto CC</th><th>Concepto</th><th>Monto</th><th>Compra Link</th>
           </tr>
         </thead>
         <tbody>
@@ -87,6 +95,7 @@
             <td>{{ row.tipo_gasto_cc }}</td>
             <td class="small">{{ row.concepto }}</td>
             <td class="fw-semibold">{{ row.monto_total }}</td>
+            <td class="small">{% if row.compra_link %}Sí · {{ row.compra_link_usuario or 'usuario' }}{% else %}—{% endif %}</td>
           </tr>
           {% endfor %}
         </tbody>
@@ -466,6 +475,285 @@
   {% endif %}
   {% endif %}
 
+  {% elif sec_activa == 'lector' %}
+  <div class="panel-card mb-3">
+    <h2 class="h6">Compra Link</h2>
+    <p class="small text-muted mb-2">Este enlace abre Compra Link en el celular, como el de riego o petróleo. No entra al inicio del ERP. La primera vez pide la clave; después el ícono abre la cámara. La compra queda pendiente hasta que un administrador la autoriza aquí.</p>
+    <p class="small mb-2"><a href="{{ lector_url }}">{{ lector_url }}</a></p>
+    <div class="input-group mb-3">
+      <input type="text" id="lectorUrlCopiar" class="form-control form-control-sm font-monospace" value="{{ lector_url }}" readonly>
+      <button type="button" class="btn btn-outline-primary btn-sm" id="btnCopiarLector">Copiar</button>
+    </div>
+    {% if not clave_gemini_guardada %}
+    <div class="alert alert-warning">Falta la clave de Gemini. {% if es_admin %}Guárdela en Configuración.{% else %}Pídale a un administrador que la guarde en Configuración.{% endif %}</div>
+    {% endif %}
+    <a class="btn btn-primary" href="{{ lector_url }}">Abrir Compra Link</a>
+  </div>
+
+  <div class="panel-card mb-3">
+    <h2 class="h6">Pendientes de autorización</h2>
+    <p class="small text-muted">Pendientes: {{ compra_link_pendientes|default(0) }}. Al autorizar se imputa la compra con las mismas reglas de Ingreso.</p>
+    {% if compra_link_registros %}
+    <div class="table-responsive">
+      <table class="table table-sm table-bordered align-middle mb-0">
+        <thead>
+          <tr>
+            <th>Código</th><th>Usuario</th><th>Tipo</th><th>Documento</th><th>Proveedor</th><th>Monto</th><th>Detalle</th><th>Estado</th><th></th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for r in compra_link_registros %}
+          <tr class="{% if r.pendiente %}table-warning{% elif r.rechazado %}table-secondary{% endif %}">
+            <td><strong>{{ r.codigo }}</strong><div class="small text-muted">{{ r.creado_en[:16] if r.creado_en else '' }}</div></td>
+            <td class="small">{{ r.usuario }}</td>
+            <td class="small">{{ r.tipo_txt }}</td>
+            <td>{{ r.nro_doc }}</td>
+            <td>{{ r.proveedor }}</td>
+            <td>{{ r.monto }}</td>
+            <td class="small">{{ r.resumen or r.concepto }}</td>
+            <td>
+              {% if r.pendiente %}<span class="badge bg-warning text-dark">Pendiente</span>
+              {% elif r.rechazado %}<span class="badge bg-secondary">Rechazado</span>
+              {% else %}<span class="badge bg-success">Autorizado</span>{% endif %}
+            </td>
+            <td class="text-nowrap">
+              {% if r.pendiente and compra_link_puede_autorizar %}
+              <form method="post" action="{{ url_for('modules.compras', sec='lector') }}" class="d-inline" onsubmit="return confirm('¿Autorizar {{ r.codigo }} e imputar la compra?');">
+                <input type="hidden" name="action" value="autorizar_compra_link">
+                <input type="hidden" name="codigo" value="{{ r.codigo }}">
+                <button type="submit" class="btn btn-success btn-sm">Autorizar</button>
+              </form>
+              <form method="post" action="{{ url_for('modules.compras', sec='lector') }}" class="d-inline" onsubmit="return confirm('¿Rechazar {{ r.codigo }}? No se imputará.');">
+                <input type="hidden" name="action" value="rechazar_compra_link">
+                <input type="hidden" name="codigo" value="{{ r.codigo }}">
+                <button type="submit" class="btn btn-outline-danger btn-sm">Rechazar</button>
+              </form>
+              {% elif r.autorizado %}
+              <span class="small text-muted">{{ r.autorizado_por }}</span>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p class="small text-muted mb-0">No hay registros de Compra Link.</p>
+    {% endif %}
+  </div>
+
+  {% if lectura %}
+  <div class="panel-card mb-3">
+    <h2 class="h6">Revisar antes de guardar</h2>
+    {% if lectura.dudas %}<div class="alert alert-warning small">{{ lectura.dudas }}</div>{% endif %}
+    {% if lectura.proveedor %}<p class="small text-muted">Proveedor leído: {{ lectura.proveedor }}{% if lectura.rut_proveedor %} · {{ lectura.rut_proveedor }}{% endif %}</p>{% endif %}
+    {% if cliente_leido or cliente_rut %}<p class="small text-muted">Cliente leído: {{ cliente_leido or 'Sin nombre' }}{% if cliente_rut %} · {{ cliente_rut }}{% endif %}</p>{% endif %}
+    {% if cliente_alerta %}
+    <div class="alert alert-warning">{{ cliente_alerta }}</div>
+    {% endif %}
+    {% if not proveedor_en_bd and lectura.proveedor %}
+    <div class="alert alert-warning">El proveedor no está en la base. ¿Quiere crearlo con los datos del documento?</div>
+    <form method="post" action="{{ url_for('modules.compras', sec='lector') }}" class="row g-2 mb-3">
+      <input type="hidden" name="action" value="crear_proveedor_lectura">
+      <div class="col-md-6">
+        <label class="form-label">Nombre del proveedor</label>
+        <input type="text" name="nombre_proveedor" class="form-control form-control-sm" value="{{ lectura.proveedor }}" required>
+      </div>
+      <div class="col-md-4">
+        <label class="form-label">RUT</label>
+        <input type="text" name="rut_proveedor" class="form-control form-control-sm" value="{{ lectura.rut_proveedor or '' }}" placeholder="RUT del documento" required>
+      </div>
+      <div class="col-md-2 d-flex align-items-end">
+        <button type="submit" class="btn btn-warning btn-sm w-100">Sí, crear</button>
+      </div>
+    </form>
+    {% elif not proveedor_en_bd %}
+    <div class="alert alert-warning">No se leyó el proveedor del documento. Vuelva a sacar la foto.</div>
+    {% endif %}
+    <form method="post" action="{{ url_for('modules.compras', sec='lector') }}" id="formLectura">
+      <input type="hidden" name="action" value="guardar_lectura">
+      <input type="hidden" name="iva_bruto" id="lectorIvaBruto" value="1">
+      <div class="row g-2">
+        <div class="col-md-4">
+          <label class="form-label">Tipo de compra</label>
+          <select name="tipo_compra" id="lectorTipo" class="form-select form-select-sm">
+            <option value="gastos" {% if lectura.tipo_compra == 'gastos' %}selected{% endif %}>Gastos varios</option>
+            <option value="insumos" {% if lectura.tipo_compra == 'insumos' %}selected{% endif %}>Insumos bodega</option>
+            <option value="petroleo" {% if lectura.tipo_compra == 'petroleo' %}selected{% endif %}>Petróleo</option>
+          </select>
+        </div>
+        <div class="col-md-4">
+          <label class="form-label">Tipo de documento</label>
+          <select name="tipo_documento" class="form-select form-select-sm">
+            {% for codigo, nombre in tipos_documento_lector %}
+            <option value="{{ codigo }}" {% if lectura.tipo_documento == codigo %}selected{% endif %}>{{ nombre }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-md-4">
+          <label class="form-label">N° documento</label>
+          <input type="text" name="nro_doc" class="form-control form-control-sm" value="{{ lectura.numero }}" required>
+        </div>
+        <div class="col-md-4">
+          <label class="form-label">Proveedor</label>
+          {% if proveedor_en_bd %}
+          <input type="hidden" name="proveedor" value="{{ proveedor_sugerido }}">
+          <p class="form-control form-control-sm bg-light mb-0">{{ proveedor_sugerido }}</p>
+          {% else %}
+          <p class="form-control form-control-sm bg-light mb-0">{{ lectura.proveedor or 'No leído' }}</p>
+          {% endif %}
+        </div>
+        <div class="col-md-4">
+          <label class="form-label">Emisión</label>
+          <input type="date" name="fecha_emision" class="form-control form-control-sm" value="{{ lectura.fecha_emision or hoy }}" required>
+        </div>
+        <div class="col-md-4">
+          <label class="form-label">Vence</label>
+          <input type="date" name="fecha_vence" class="form-control form-control-sm" value="{{ lectura.fecha_vencimiento or '' }}" required>
+        </div>
+        <div class="col-md-4">
+          <label class="form-label">Razón social</label>
+          <select name="razon_social" class="form-select form-select-sm">
+            {% for r in razones_sociales %}
+            <option value="{{ r }}" {% if r == razon_sugerida %}selected{% endif %}>{{ r }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-md-8">
+          <label class="form-label">Concepto</label>
+          <input type="text" name="concepto" class="form-control form-control-sm" value="{{ lectura.concepto }}">
+        </div>
+      </div>
+
+      <div id="lectorMontoBox" class="mt-3">
+        <div class="row g-2">
+          <div class="col-md-4">
+            <label class="form-label">Neto ($)</label>
+            <input type="number" name="neto" id="lectorNeto" class="form-control form-control-sm" min="0" step="any" value="{{ lectura.neto if lectura.neto is not none else '' }}">
+          </div>
+          <div class="col-md-4">
+            <label class="form-label">IVA ($)</label>
+            <input type="number" name="iva" id="lectorIva" class="form-control form-control-sm" min="0" step="any" value="{{ lectura.iva if lectura.iva is not none else '' }}">
+          </div>
+          <div class="col-md-4">
+            <label class="form-label">Total ($)</label>
+            <input type="number" name="monto" id="lectorMonto" class="form-control form-control-sm" min="0" step="any" value="{{ lectura.total if lectura.total is not none else (monto_sugerido or '') }}" required>
+          </div>
+        </div>
+      </div>
+
+      <div id="lectorGastos" class="mt-3{% if lectura.tipo_compra != 'gastos' %} d-none{% endif %}">
+        <div class="row g-2">
+          <div class="col-md-4">
+            <label class="form-label">Tipo de gasto</label>
+            <select name="tipo_gasto" class="form-select form-select-sm">
+              {% for t in tipos_gasto %}<option value="{{ t }}">{{ t }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="col-md-4">
+            <label class="form-label">Imputación</label>
+            <div class="form-check">
+              <input class="form-check-input" type="radio" name="imputacion" id="lectorImpBruto" value="bruto">
+              <label class="form-check-label small" for="lectorImpBruto">Imputa bruto</label>
+            </div>
+            <div class="form-check">
+              <input class="form-check-input" type="radio" name="imputacion" id="lectorImpNeto" value="neto">
+              <label class="form-check-label small" for="lectorImpNeto">Imputa neto</label>
+            </div>
+          </div>
+          <div class="col-12">
+            <label class="form-label">Centros de costo</label>
+            <div class="row g-1">
+              {% for cc in centros_costo %}
+              <div class="col-md-3">
+                <div class="form-check">
+                  <input class="form-check-input lector-cc" type="checkbox" name="cc_{{ cc }}" value="1" id="lector_cc_{{ loop.index }}">
+                  <label class="form-check-label small" for="lector_cc_{{ loop.index }}">{{ cc }}</label>
+                </div>
+              </div>
+              {% endfor %}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div id="lectorPetroleo" class="mt-3{% if lectura.tipo_compra != 'petroleo' %} d-none{% endif %}">
+        <div class="alert alert-info small">Confirme litros, neto, IVA y total. Quedan pendientes hasta autorizar.</div>
+        <div class="row g-2">
+          <div class="col-md-4">
+            <label class="form-label">Litros</label>
+            <input type="number" name="litros" id="lectorLitros" class="form-control form-control-sm" min="0" step="0.01" value="{{ lectura.litros or '' }}">
+          </div>
+        </div>
+      </div>
+
+      <div id="lectorInsumos" class="mt-3{% if lectura.tipo_compra != 'insumos' %} d-none{% endif %}">
+        <p class="small text-muted">Sin centro de costo. Cada línea se cruza con bodega. El stock y el PMP suben al autorizar. El precio es neto unitario.</p>
+        <datalist id="lectorProductos">
+          {% for nom in productos_bodega %}<option value="{{ nom }}"></option>{% endfor %}
+        </datalist>
+        <input type="hidden" name="n_lineas" value="{{ lectura.lineas|length }}">
+        {% for ln in lectura.lineas %}
+        <div class="row g-2 mb-2">
+          <div class="col-md-5">
+            <label class="form-label small">Producto</label>
+            <input type="text" name="linea_nombre_{{ loop.index0 }}" class="form-control form-control-sm" list="lectorProductos" value="{{ ln.producto_bodega or ln.descripcion }}">
+            {% if ln.producto_bodega %}<div class="form-text">Bodega: {{ ln.producto_bodega }}</div>{% elif ln.descripcion %}<div class="form-text">No está en bodega: se creará como producto nuevo.</div>{% endif %}
+          </div>
+          <div class="col-md-2">
+            <label class="form-label small">Cantidad</label>
+            <input type="number" name="linea_cant_{{ loop.index0 }}" class="form-control form-control-sm" min="0" step="any" value="{{ ln.cantidad }}">
+          </div>
+          <div class="col-md-2">
+            <label class="form-label small">Unidad</label>
+            <input type="text" name="linea_um_{{ loop.index0 }}" class="form-control form-control-sm" value="{{ ln.unidad }}">
+          </div>
+          <div class="col-md-3">
+            <label class="form-label small">Neto unitario</label>
+            <input type="number" name="linea_neto_{{ loop.index0 }}" class="form-control form-control-sm" min="0" step="any" value="{{ ln.precio_unitario or '' }}">
+          </div>
+        </div>
+        {% else %}
+        <div class="alert alert-warning small">No se leyeron líneas. Cambie el tipo o vuelva a sacar la foto.</div>
+        {% endfor %}
+      </div>
+
+      <div class="mt-3">
+        {% if cliente_alerta %}
+        <div class="form-check mb-2">
+          <input class="form-check-input" type="checkbox" name="confirmar_cliente" value="1" id="confirmarCliente" required>
+          <label class="form-check-label" for="confirmarCliente">Sí, seguir con la compra</label>
+        </div>
+        {% endif %}
+        <button type="submit" class="btn btn-primary btn-sm" {% if not proveedor_en_bd %}disabled{% endif %}>Enviar para autorización</button>
+      </div>
+    </form>
+  </div>
+  {% endif %}
+
+  {% elif sec_activa == 'config' %}
+  <div class="panel-card mb-3">
+    <h2 class="h6">Configuración del lector</h2>
+    {% if not es_admin %}
+    <div class="alert alert-warning mb-0">Solo el administrador puede guardar la clave.</div>
+    {% else %}
+    <p class="small text-muted">Pegue la clave de Gemini. Después de guardarla no se vuelve a mostrar completa.</p>
+    {% if clave_gemini_guardada %}
+    <div class="alert alert-success">Clave guardada{% if clave_gemini_final %} · termina en {{ clave_gemini_final }}{% endif %}</div>
+    {% endif %}
+    <form method="post" action="{{ url_for('modules.compras', sec='config') }}" class="row g-2" autocomplete="off">
+      <input type="hidden" name="action" value="guardar_clave_gemini">
+      <div class="col-md-6">
+        <label class="form-label">Clave de Gemini</label>
+        <input type="password" name="clave_gemini" class="form-control form-control-sm" autocomplete="new-password" required>
+      </div>
+      <div class="col-md-3 d-flex align-items-end">
+        <button type="submit" class="btn btn-primary btn-sm">Guardar clave</button>
+      </div>
+    </form>
+    {% endif %}
+  </div>
+
   {% elif sec_activa == 'caja' %}
   {% if caja_vacia %}
   <div class="alert alert-warning">No hay encargados activos. Créelos en Administración → Encargados compras.</div>
@@ -635,5 +923,65 @@ if (cajaTipo) {
   cajaTipo.addEventListener('change', toggleCajaProveedor);
   toggleCajaProveedor();
 }
+
+const btnCopiarLector = document.getElementById('btnCopiarLector');
+const lectorUrlCopiar = document.getElementById('lectorUrlCopiar');
+if (btnCopiarLector && lectorUrlCopiar) {
+  btnCopiarLector.addEventListener('click', function () {
+    lectorUrlCopiar.select();
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(lectorUrlCopiar.value).catch(function () {});
+    }
+    btnCopiarLector.textContent = 'Copiado';
+  });
+}
+const btnCamara = document.getElementById('btnAbrirCamara');
+const fotoLector = document.getElementById('fotoLector');
+if (btnCamara && fotoLector) {
+  btnCamara.addEventListener('click', function () { fotoLector.click(); });
+  fotoLector.addEventListener('change', function () {
+    if (fotoLector.files && fotoLector.files.length) fotoLector.form.submit();
+  });
+}
+if ('serviceWorker' in navigator && document.getElementById('btnAbrirCamara')) {
+  navigator.serviceWorker.register("{{ url_for('modules.compras', sec='lector', lector_sw=1) }}", { scope: "{{ url_for('modules.compras') }}" }).catch(function () {});
+}
+
+function aplicarTipoLector() {
+  const tipo = document.getElementById('lectorTipo');
+  if (!tipo) return;
+  const gastos = document.getElementById('lectorGastos');
+  const pet = document.getElementById('lectorPetroleo');
+  const ins = document.getElementById('lectorInsumos');
+  const monto = document.getElementById('lectorMonto');
+  const litros = document.getElementById('lectorLitros');
+  gastos.classList.toggle('d-none', tipo.value !== 'gastos');
+  gastos.querySelectorAll('input, select').forEach(function (el) {
+    el.disabled = tipo.value !== 'gastos';
+  });
+  pet.classList.toggle('d-none', tipo.value !== 'petroleo');
+  ins.classList.toggle('d-none', tipo.value !== 'insumos');
+  if (monto) {
+    monto.disabled = false;
+    monto.required = true;
+  }
+  if (litros) litros.required = tipo.value === 'petroleo';
+  document.querySelectorAll('input[name="imputacion"]').forEach(function (el) {
+    el.required = tipo.value === 'gastos';
+  });
+}
+const lectorTipo = document.getElementById('lectorTipo');
+if (lectorTipo) {
+  lectorTipo.addEventListener('change', aplicarTipoLector);
+  aplicarTipoLector();
+}
+document.querySelectorAll('input[name="imputacion"]').forEach(function (el) {
+  el.addEventListener('change', function () {
+    const hidden = document.getElementById('lectorIvaBruto');
+    if (!hidden) return;
+    if (el.value === 'neto' && el.checked) hidden.disabled = true;
+    if (el.value === 'bruto' && el.checked) hidden.disabled = false;
+  });
+});
 </script>
 {% endblock %}
