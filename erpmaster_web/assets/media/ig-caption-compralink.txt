@@ -1,0 +1,10 @@
+Nuevo Compra Link en ERP Master (Agrícola y Comercial).
+
+CAPTURA → ENVÍA → AUTORIZA
+Foto o PDF de boleta, factura o guía desde el celular.
+Queda pendiente; el admin autoriza e imputa en el ERP.
+Sin entrar al inicio del sistema — como el link de riego o petróleo.
+
+Comercial: https://erpmaster.cl/comercial/compra-link
+Agrícola: https://erpmaster.cl/agricola/lector-compras
+Landing: https://erpmaster.cl/
