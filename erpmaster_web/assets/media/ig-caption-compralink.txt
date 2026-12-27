@@ -1,0 +1,10 @@
+Nuevo Compra Link + IA en ERP Master (Agrícola y Comercial).
+
+CAPTURA → IA LEE → AUTORIZA
+Incorporamos IA a la compra: foto o PDF de boleta, factura o guía.
+La IA extrae los datos; el admin autoriza e imputa en el ERP.
+Desde el celular, sin entrar al inicio del sistema.
+
+Comercial: https://erpmaster.cl/comercial/compra-link
+Agrícola: https://erpmaster.cl/agricola/lector-compras
+Landing: https://erpmaster.cl/
