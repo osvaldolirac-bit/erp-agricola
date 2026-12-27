@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}IA{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>IA</h1>
+    <p>Arma una cotización con el mismo diseño: cliente, tipo de venta, ítems, notas y condiciones.</p>
+  </div>
+  <a class="btn btn-outline-secondary" href="{{ url_for('cotizaciones_list') }}">Volver</a>
+</div>
+
+<div class="panel">
+  {% if not clave_guardada %}
+  <div class="alert alert-warning">Falta la clave de Gemini. Un administrador la guarda en Administración → API.</div>
+  {% endif %}
+  <form method="post" enctype="multipart/form-data" class="row g-3">
+    <div class="col-md-6">
+      <label class="form-label fw-bold">Cliente</label>
+      <select class="form-select" name="cliente_id">
+        <option value="">La IA lo propone si aparece en el pedido</option>
+        {% for c in clientes %}
+        <option value="{{ c.id }}">{{ c.razon_social }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="col-md-6">
+      <label class="form-label fw-bold">Tipo de venta</label>
+      <select class="form-select" name="tipo_venta">
+        <option value="">Según el pedido</option>
+        <option value="servicio">Servicio</option>
+        <option value="producto">Producto</option>
+        <option value="arriendo">Arriendo</option>
+      </select>
+    </div>
+    <div class="col-12">
+      <label class="form-label fw-bold">Pedido</label>
+      <textarea class="form-control" name="pedido" rows="8" placeholder="Escriba o pegue el pedido: qué hay que cotizar, cantidades, obra y condiciones."></textarea>
+    </div>
+    <div class="col-md-8">
+      <label class="form-label fw-bold">Foto o PDF</label>
+      <input class="form-control" type="file" name="archivo" accept="image/*,.pdf,application/pdf">
+      <div class="form-text">Puede usar el texto, el archivo, o ambos. Máximo 8 MB.</div>
+    </div>
+    <div class="col-12 d-flex gap-2">
+      <button class="btn btn-primary fw-bold" type="submit" {% if not clave_guardada %}disabled{% endif %}>Armar cotización</button>
+      <a class="btn btn-outline-secondary" href="{{ url_for('cotizaciones_form', nueva=1) }}">Nueva sin IA</a>
+    </div>
+  </form>
+</div>
+{% endblock %}
