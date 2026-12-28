@@ -134,7 +134,124 @@ def _huerto_canon(pedido: str, opciones: list[str]) -> str:
     return pedido.strip()
 
 
-def _blob_historial(demo, rows, fi, ff, huerto: str) -> bytes | None:
+def _pdf_txt(demo, val) -> str:
+    fn = getattr(demo, "_pdf_txt", None)
+    if callable(fn):
+        return fn(val)
+    return str(val or "")
+
+
+def _pdf_bytes(pdf) -> bytes:
+    raw = pdf.output(dest="S")
+    if isinstance(raw, str):
+        return raw.encode("latin-1")
+    return bytes(raw)
+
+
+def _pdf_encabezado(demo, pdf, titulo: str) -> None:
+    encabezado = getattr(demo, "encabezado_pdf", None)
+    if callable(encabezado):
+        encabezado(pdf, titulo)
+        return
+    pdf.set_font("Helvetica", "B", 11)
+    nombre = getattr(demo, "NOMBRE_ERP", None) or "ERP AGRICOLA"
+    pdf.cell(0, 8, _pdf_txt(demo, nombre), ln=1, align="C")
+    pdf.set_font("Helvetica", "B", 12)
+    pdf.cell(0, 9, _pdf_txt(demo, titulo), ln=1, align="C")
+    pdf.ln(4)
+
+
+def _pdf_tabla(
+    demo,
+    pdf,
+    df,
+    *,
+    font_size_header: int = 7,
+    font_size_body: int = 6,
+    anchos: list[float] | None = None,
+) -> bool:
+    preparar = getattr(demo, "_pdf_preparar_df", None)
+    pesos = getattr(demo, "_pdf_pesos_columnas", None)
+    dibujar = getattr(demo, "_pdf_dibujar_fila_tabla", None)
+    if not (callable(preparar) and callable(pesos) and callable(dibujar)):
+        return False
+    df_p = preparar(df)
+    cols = list(df_p.columns)
+    if not cols:
+        return False
+    if not anchos or len(anchos) != len(cols):
+        anchos = pesos(df_p)
+    dibujar(
+        pdf,
+        [""] * len(cols),
+        cols,
+        anchos,
+        None,
+        None,
+        h_line=8,
+        header=True,
+        font_size_header=font_size_header,
+        font_size_body=font_size_body,
+    )
+    for _, row in df_p.iterrows():
+        dibujar(
+            pdf,
+            [row[c] for c in cols],
+            cols,
+            anchos,
+            None,
+            row,
+            h_line=4,
+            font_size_header=font_size_header,
+            font_size_body=font_size_body,
+        )
+    return True
+
+
+def _df_npk_pdf(npk_resumen: dict | None):
+    import pandas as pd
+
+    filas = list((npk_resumen or {}).get("filas") or [])
+    rows = []
+    for row in filas:
+        nombre = str(row.get("huerto") or "")
+        if row.get("sin_ha"):
+            nombre = f"{nombre} (sin ha prorrateo)"
+        rows.append(
+            {
+                "Centro de costo": nombre,
+                "Superficie (ha)": row.get("ha_fmt") or "—",
+                "N (kg/ha)": row.get("n_ha_fmt") or "—",
+                "P2O5 (kg/ha)": row.get("p_ha_fmt") or "—",
+                "K2O (kg/ha)": row.get("k_ha_fmt") or "—",
+            }
+        )
+    if (npk_resumen or {}).get("tiene_datos"):
+        rows.append(
+            {
+                "Centro de costo": (
+                    "Promedio ponderado · CC con aplicaciones · "
+                    f"{npk_resumen.get('sum_ha_fmt') or '—'} ha"
+                ),
+                "Superficie (ha)": "",
+                "N (kg/ha)": npk_resumen.get("prom_n_ha_fmt") or "—",
+                "P2O5 (kg/ha)": npk_resumen.get("prom_p_ha_fmt") or "—",
+                "K2O (kg/ha)": npk_resumen.get("prom_k_ha_fmt") or "—",
+            }
+        )
+    return pd.DataFrame(
+        rows,
+        columns=[
+            "Centro de costo",
+            "Superficie (ha)",
+            "N (kg/ha)",
+            "P2O5 (kg/ha)",
+            "K2O (kg/ha)",
+        ],
+    )
+
+
+def _blob_historial(demo, rows, fi, ff, huerto: str, npk_resumen: dict | None = None) -> bytes | None:
     import pandas as pd
 
     if not rows:
@@ -157,9 +274,72 @@ def _blob_historial(demo, rows, fi, ff, huerto: str) -> bytes | None:
             for r in rows
         ]
     )
+    if "Fecha" in df.columns:
+        df = df.copy()
+        df["Fecha"] = pd.to_datetime(df["Fecha"], errors="coerce")
+        df = df.sort_values(by="Fecha", ascending=True)
+        df["Fecha"] = df["Fecha"].dt.strftime("%Y-%m-%d")
     titulo = f"HISTORIAL DE RIEGO {fi.strftime('%d-%m-%Y')} A {ff.strftime('%d-%m-%Y')}"
     if huerto:
         titulo += f" - {huerto}"
+    try:
+        from fpdf import FPDF
+
+        pdf = FPDF(orientation="L")
+        pdf.add_page()
+        _pdf_encabezado(demo, pdf, titulo)
+        alcance = huerto or "Todos los centros de costo"
+        pdf.set_font("Helvetica", "B", 10)
+        pdf.cell(0, 6, _pdf_txt(demo, "NPK aplicado (kg/ha por CC)"), ln=1)
+        pdf.set_font("Helvetica", "", 8)
+        pdf.multi_cell(
+            0,
+            4,
+            _pdf_txt(
+                demo,
+                "Cuadro de aportes de fertilizantes del mismo filtro de la pantalla. "
+                f"Centro de costo: {alcance}. "
+                "kg nutriente aplicados / superficie (ha) del prorrateo CC.",
+            ),
+        )
+        pdf.ln(2)
+        df_npk = _df_npk_pdf(npk_resumen)
+        if df_npk.empty:
+            pdf.set_font("Helvetica", "", 8)
+            pdf.cell(0, 5, _pdf_txt(demo, "Sin centros de costo para este filtro."), ln=1)
+        elif not _pdf_tabla(
+            demo,
+            pdf,
+            df_npk,
+            font_size_header=8,
+            font_size_body=7,
+            anchos=[90, 40, 46, 47, 47],
+        ):
+            raise RuntimeError("tabla npk")
+        if npk_resumen and not npk_resumen.get("tiene_datos"):
+            pdf.ln(1)
+            pdf.set_font("Helvetica", "", 8)
+            pdf.cell(0, 5, _pdf_txt(demo, "Sin fertilizantes registrados en el historial."), ln=1)
+        avisos = list((npk_resumen or {}).get("sin_analisis") or [])
+        if avisos:
+            pdf.ln(1)
+            pdf.set_font("Helvetica", "", 8)
+            pdf.multi_cell(
+                0,
+                4,
+                _pdf_txt(demo, "Sin mapeo NPK aun: " + ", ".join(str(a) for a in avisos) + "."),
+            )
+        pdf.ln(4)
+        pdf.set_font("Helvetica", "B", 10)
+        pdf.cell(0, 6, _pdf_txt(demo, "Historial de riego"), ln=1)
+        pdf.ln(1)
+        if not _pdf_tabla(demo, pdf, df):
+            raise RuntimeError("tabla historial")
+        blob = _pdf_bytes(pdf)
+        if blob:
+            return blob
+    except Exception:
+        pass
     generar = getattr(demo, "generar_pdf_blob", None)
     if not generar:
         return None
@@ -170,7 +350,7 @@ def _blob_historial(demo, rows, fi, ff, huerto: str) -> bytes | None:
 def _pdf_historial(user_email: str, user_rol: str):
     demo = get_demo_module()
     bind_user_session(user_email, user_rol)
-    from demo_web.services.registro_riego import listar_historial
+    from demo_web.services.registro_riego import listar_historial, resumen_npk_por_huerto
 
     conn = demo.conectar_db()
     try:
@@ -183,7 +363,13 @@ def _pdf_historial(user_email: str, user_rol: str):
             hasta=ff.isoformat(),
             huerto=huerto or None,
         )
-        blob = _blob_historial(demo, rows, fi, ff, huerto)
+        npk_resumen = resumen_npk_por_huerto(
+            conn,
+            desde=fi.isoformat(),
+            hasta=ff.isoformat(),
+            huerto=huerto or None,
+        )
+        blob = _blob_historial(demo, rows, fi, ff, huerto, npk_resumen)
     finally:
         conn.close()
     if not blob:
