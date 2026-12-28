@@ -28,7 +28,7 @@ MAX_ARCHIVOS = 5
 MAX_TOTAL_ARCHIVOS = 24 * 1024 * 1024
 MAX_TEXTO = 12000
 TIPOS_VENTA = ("servicio", "producto", "arriendo")
-MODELOS_CON_DOCUMENTOS = ("gemini-flash-latest", "gemini-3.5-flash-lite")
+MODELOS_CON_DOCUMENTOS = ("gemini-3.5-flash-lite", "gemini-flash-latest")
 
 PROMPT = """Armas una cotización para un ERP comercial chileno.
 Responde solo con un JSON, sin texto alrededor.
@@ -158,8 +158,10 @@ def _llamar_gemini(clave: str, pedido: str, archivos: list[tuple[str, str, bytes
     cuerpo = json.dumps({"contents": [{"parts": partes}]}).encode("utf-8")
     ultimo = "Gemini no respondió."
     modelos = MODELOS_CON_DOCUMENTOS if archivos else MODELOS
-    espera = 90 if archivos else 45
     for modelo in modelos:
+        espera = 70 if archivos else 45
+        if modelo == "gemini-flash-latest":
+            espera = 25
         url = (
             "https://generativelanguage.googleapis.com/v1beta/models/"
             f"{modelo}:generateContent?key={urllib.parse.quote(clave)}"
@@ -181,7 +183,7 @@ def _llamar_gemini(clave: str, pedido: str, archivos: list[tuple[str, str, bytes
             continue
         except Exception:
             ultimo = "No se pudo conectar con Gemini."
-            break
+            continue
         partes_resp = (
             (((data.get("candidates") or [{}])[0].get("content") or {}).get("parts"))
             or []
