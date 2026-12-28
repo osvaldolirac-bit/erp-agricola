@@ -59,13 +59,13 @@
       <select class="form-select" name="cliente_id">
         <option value="">La IA lo propone si aparece en el pedido</option>
         {% for c in clientes %}
-        <option value="{{ c.id }}" {% if borrador_ia and borrador_ia.cliente_elegido and borrador_ia.cliente_elegido|int == c.id|int %}selected{% elif borrador_ia and borrador_ia.cliente_id and borrador_ia.cliente_id|int == c.id|int %}selected{% endif %}>{{ c.razon_social }}</option>
+        <option value="{{ c.id }}" {% if borrador_texto and borrador_texto.cliente_elegido and borrador_texto.cliente_elegido|int == c.id|int %}selected{% elif borrador_ia and borrador_ia.cliente_id and borrador_ia.cliente_id|int == c.id|int %}selected{% endif %}>{{ c.razon_social }}</option>
         {% endfor %}
       </select>
     </div>
     <div class="col-md-6">
       <label class="form-label fw-bold">Tipo de venta</label>
-      {% set tipo_actual = (borrador_ia.tipo_pedido or borrador_ia.tipo_venta) if borrador_ia else '' %}
+      {% set tipo_actual = (borrador_texto.tipo_pedido or borrador_texto.tipo_venta) if borrador_texto else '' %}
       <select class="form-select" name="tipo_venta">
         <option value="">Según el pedido</option>
         <option value="servicio" {% if tipo_actual == 'servicio' %}selected{% endif %}>Servicio</option>
@@ -75,7 +75,7 @@
     </div>
     <div class="col-12">
       <label class="form-label fw-bold">{% if borrador_ia %}Seguir hablando con la IA{% else %}Pedido{% endif %}</label>
-      <textarea class="form-control" name="pedido" rows="8" placeholder="{% if borrador_ia %}Escriba la corrección: cantidades, superficies, ítems o condiciones.{% else %}Escriba o pegue el pedido: qué hay que cotizar, cantidades, obra y condiciones.{% endif %}"></textarea>
+      <textarea class="form-control" name="pedido" id="pedidoIa" rows="8" placeholder="{% if borrador_ia %}Escriba la corrección: cantidades, superficies, ítems o condiciones.{% else %}Escriba o pegue el pedido: qué hay que cotizar, cantidades, obra y condiciones.{% endif %}">{{ texto_ia }}</textarea>
     </div>
     <div class="col-md-8">
       <label class="form-label fw-bold">Documentos</label>
@@ -117,6 +117,37 @@
   input.addEventListener('change', revisar);
   form.addEventListener('submit', function (ev) {
     if (!revisar()) ev.preventDefault();
+  });
+})();
+(function () {
+  const form = document.querySelector('form[enctype="multipart/form-data"]');
+  const pedido = document.getElementById('pedidoIa');
+  if (!form || !pedido) return;
+  const url = {{ url_for('cotizacion_ia_guardar_texto')|tojson }};
+  let timer = null;
+  let enviando = false;
+  let armando = false;
+  form.addEventListener('submit', function () { armando = true; });
+  function guardarTexto() {
+    if (armando || enviando) return;
+    enviando = true;
+    const datos = new FormData();
+    datos.set('pedido', pedido.value);
+    datos.set('cliente_id', (form.querySelector('[name="cliente_id"]') || {}).value || '');
+    datos.set('tipo_venta', (form.querySelector('[name="tipo_venta"]') || {}).value || '');
+    fetch(url, { method: 'POST', body: datos, credentials: 'same-origin', keepalive: true })
+      .catch(function () {})
+      .finally(function () { enviando = false; });
+  }
+  function programar() {
+    clearTimeout(timer);
+    timer = setTimeout(guardarTexto, 400);
+  }
+  pedido.addEventListener('input', programar);
+  form.addEventListener('change', programar);
+  window.addEventListener('pagehide', guardarTexto);
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'hidden') guardarTexto();
   });
 })();
 </script>

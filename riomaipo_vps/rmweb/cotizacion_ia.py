@@ -696,6 +696,57 @@ def _resumen_ia(propuesta: dict) -> str:
     return texto
 
 
+def borrador_armado(data: dict | None) -> bool:
+    return bool(data and (data.get("items") or data.get("mensajes")))
+
+
+def texto_para_pantalla(data: dict | None) -> str:
+    if not data:
+        return ""
+    if "texto_pendiente" in data:
+        return str(data.get("texto_pendiente") or "")
+    if borrador_armado(data):
+        return ""
+    return str(data.get("pedido") or "")
+
+
+def guardar_texto_escrito(db=None) -> None:
+    """Conserva lo que se está escribiendo en IA, aunque todavía no se arme la cotización."""
+    pedido = request.form.get("pedido") or ""
+    if len(pedido) > MAX_TEXTO:
+        pedido = pedido[:MAX_TEXTO]
+    try:
+        cliente_elegido = int(request.form.get("cliente_id") or 0) or None
+    except (TypeError, ValueError):
+        cliente_elegido = None
+    tipo_pedido = (request.form.get("tipo_venta") or "").strip().lower()
+    if tipo_pedido not in TIPOS_VENTA:
+        tipo_pedido = ""
+    previo = tomar_borrador(db) or {}
+    if borrador_armado(previo):
+        previo["texto_pendiente"] = pedido
+        if cliente_elegido:
+            previo["cliente_elegido"] = cliente_elegido
+        if tipo_pedido:
+            previo["tipo_pedido"] = tipo_pedido
+        guardar_borrador(previo, db)
+        return
+    if not pedido.strip() and not cliente_elegido and not tipo_pedido:
+        if previo:
+            limpiar_borrador(db)
+        return
+    guardar_borrador(
+        {
+            "pedido": pedido,
+            "texto_pendiente": pedido,
+            "cliente_elegido": cliente_elegido,
+            "tipo_pedido": tipo_pedido,
+            "items": [],
+        },
+        db,
+    )
+
+
 def _conservar_conversacion(propuesta: dict, previo: dict | None) -> dict:
     if not previo:
         return propuesta
@@ -772,21 +823,32 @@ def register_cotizacion_ia_routes(app, login_required):
         db = core.conn()
         if request.method == "POST":
             result = armar_desde_pedido(db)
-            db.close()
             if not result.get("ok"):
+                guardar_texto_escrito(db)
+                db.close()
                 flash(result.get("msg") or "No se pudo armar la cotización.", "danger")
                 return redirect(url_for("cotizacion_ia"))
+            db.close()
             flash("La IA actualizó la cotización. Puede seguir conversando o revisarla antes de guardar.", "ok")
             return redirect(url_for("cotizacion_ia"))
         ctx = contexto_pagina(db)
         borrador = tomar_borrador(db)
+        texto_ia = texto_para_pantalla(borrador)
         db.close()
         return render_template(
             "cotizaciones/ia.html",
             active="cotizacion_ia",
-            borrador_ia=borrador,
+            borrador_ia=borrador if borrador_armado(borrador) else None,
+            borrador_texto=borrador,
+            texto_ia=texto_ia,
             **ctx,
         )
+
+    @app.post("/cotizaciones/ia/texto")
+    @login_required
+    def cotizacion_ia_guardar_texto():
+        guardar_texto_escrito()
+        return {"ok": True}
 
     @app.post("/cotizaciones/ia/borrador")
     @login_required

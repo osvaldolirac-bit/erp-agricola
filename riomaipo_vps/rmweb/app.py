@@ -1074,6 +1074,10 @@ def cotizaciones_form(cot_id: int | None = None):
         else:
             # nueva=1 ya no borra una cotización armada y todavía no guardada.
             ia = tomar_borrador(db)
+        from rmweb.cotizacion_ia import borrador_armado
+
+        if ia and not borrador_armado(ia):
+            ia = None
         if ia:
             ia_aviso = ia.get("aviso") or ""
             items = ia.get("items") or []
