@@ -11,6 +11,7 @@ from __future__ import annotations
 import base64
 import json
 import re
+import time
 import unicodedata
 import urllib.error
 import urllib.parse
@@ -22,13 +23,18 @@ from rmweb import core
 from rmweb.compra_link import clave_gemini
 
 SESION_BORRADOR = "cotizacion_ia_borrador"
-MODELOS = ("gemini-3.5-flash-lite", "gemini-flash-latest")
+MODELOS = (
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
+    "gemini-3-flash-preview",
+    "gemini-3.5-flash",
+)
 MAX_ARCHIVO = 8 * 1024 * 1024
 MAX_ARCHIVOS = 5
 MAX_TOTAL_ARCHIVOS = 24 * 1024 * 1024
 MAX_TEXTO = 12000
 TIPOS_VENTA = ("servicio", "producto", "arriendo")
-MODELOS_CON_DOCUMENTOS = ("gemini-3.5-flash-lite", "gemini-flash-latest")
+MODELOS_CON_DOCUMENTOS = MODELOS
 
 PROMPT = """Armas una cotización para un ERP comercial chileno.
 Responde solo con un JSON, sin texto alrededor.
@@ -158,41 +164,58 @@ def _llamar_gemini(clave: str, pedido: str, archivos: list[tuple[str, str, bytes
     cuerpo = json.dumps({"contents": [{"parts": partes}]}).encode("utf-8")
     ultimo = "Gemini no respondió."
     modelos = MODELOS_CON_DOCUMENTOS if archivos else MODELOS
+    espera = 40 if archivos else 30
+    inicio = time.time()
+    ocupado = False
     for modelo in modelos:
-        espera = 70 if archivos else 45
-        if modelo == "gemini-flash-latest":
-            espera = 25
-        url = (
-            "https://generativelanguage.googleapis.com/v1beta/models/"
-            f"{modelo}:generateContent?key={urllib.parse.quote(clave)}"
-        )
-        req = urllib.request.Request(
-            url,
-            data=cuerpo,
-            headers={"Content-Type": "application/json"},
-            method="POST",
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=espera) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-        except urllib.error.HTTPError as exc:
-            if exc.code == 404:
-                ultimo = "El modelo de Gemini no está disponible."
-                continue
-            ultimo = f"Gemini rechazó el pedido ({exc.code})."
-            continue
-        except Exception:
-            ultimo = "No se pudo conectar con Gemini."
-            continue
-        partes_resp = (
-            (((data.get("candidates") or [{}])[0].get("content") or {}).get("parts"))
-            or []
-        )
-        texto = "".join(str(p.get("text") or "") for p in partes_resp)
-        if not texto.strip():
-            ultimo = "Gemini no devolvió la cotización."
-            continue
-        return _json_desde_texto(texto)
+        for intento in range(2):
+            if time.time() - inicio > 100:
+                break
+            url = (
+                "https://generativelanguage.googleapis.com/v1beta/models/"
+                f"{modelo}:generateContent?key={urllib.parse.quote(clave)}"
+            )
+            req = urllib.request.Request(
+                url,
+                data=cuerpo,
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=espera) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+            except urllib.error.HTTPError as exc:
+                if exc.code == 404:
+                    ultimo = "El modelo de Gemini no está disponible."
+                    break
+                if exc.code in {429, 500, 503}:
+                    ocupado = True
+                    ultimo = "Gemini está ocupado en este momento. El texto se conservó: vuelva a armar la cotización."
+                    if intento == 0:
+                        time.sleep(1.5)
+                        continue
+                    break
+                ultimo = f"Gemini rechazó el pedido ({exc.code})."
+                break
+            except Exception:
+                ultimo = "No se pudo conectar con Gemini."
+                if intento == 0:
+                    time.sleep(1)
+                    continue
+                break
+            partes_resp = (
+                (((data.get("candidates") or [{}])[0].get("content") or {}).get("parts"))
+                or []
+            )
+            texto = "".join(str(p.get("text") or "") for p in partes_resp)
+            if not texto.strip():
+                ultimo = "Gemini no devolvió la cotización."
+                break
+            return _json_desde_texto(texto)
+        if time.time() - inicio > 100:
+            break
+    if ocupado:
+        raise RuntimeError("Gemini está ocupado en este momento. El texto se conservó: vuelva a armar la cotización.")
     raise RuntimeError(ultimo)
 
 
