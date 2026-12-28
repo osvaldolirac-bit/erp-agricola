@@ -19,6 +19,12 @@
 {% elif ia %}
 <div class="alert alert-info">Cotización armada por IA. Revísela antes de guardar.</div>
 {% endif %}
+{% if ia and not edit %}
+<div class="alert alert-secondary d-flex flex-wrap justify-content-between align-items-center gap-2">
+  <div>Esta cotización todavía no está guardada. Si sale o vuelve atrás, puede retomarla desde IA o desde Cotizaciones.</div>
+  <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('cotizaciones_form', descartar=1) }}">Descartar y empezar en blanco</a>
+</div>
+{% endif %}
 
 <div class="panel">
   <form method="post" id="cotForm" novalidate>
@@ -170,7 +176,7 @@
           <div class="cot-tot-pct">
             <input class="form-control form-control-sm" type="number" step="0.1" min="0"
                    name="gg_pct" id="gg_pct"
-                   value="{{ edit.gg_pct if edit and edit.gg_pct is not none else gg_def }}">
+                   value="{{ edit.gg_pct if edit and edit.gg_pct is not none else (ia.gg_pct if ia and ia.gg_pct is defined and ia.gg_pct is not none else gg_def) }}">
             <span>%</span>
           </div>
           <strong id="totGg">$0</strong>
@@ -181,7 +187,7 @@
           <div class="cot-tot-pct">
             <input class="form-control form-control-sm" type="number" step="0.1" min="0"
                    name="utilidad_pct" id="utilidad_pct"
-                   value="{{ edit.utilidad_pct if edit and edit.utilidad_pct is not none else util_def }}">
+                   value="{{ edit.utilidad_pct if edit and edit.utilidad_pct is not none else (ia.utilidad_pct if ia and ia.utilidad_pct is defined and ia.utilidad_pct is not none else util_def) }}">
             <span>%</span>
           </div>
           <strong id="totUtil">$0</strong>
@@ -356,4 +362,35 @@
   recalc();
 })();
 </script>
+{% if ia and not edit %}
+<script>
+(function () {
+  const form = document.getElementById('cotForm');
+  if (!form) return;
+  const url = {{ url_for('cotizacion_ia_guardar_borrador')|tojson }};
+  let timer = null;
+  let enviando = false;
+  let guardandoCotizacion = false;
+  form.addEventListener('submit', function () { guardandoCotizacion = true; });
+  function guardarBorrador() {
+    if (guardandoCotizacion || enviando) return;
+    enviando = true;
+    const datos = new FormData(form);
+    fetch(url, { method: 'POST', body: datos, credentials: 'same-origin', keepalive: true })
+      .catch(function () {})
+      .finally(function () { enviando = false; });
+  }
+  function programar() {
+    clearTimeout(timer);
+    timer = setTimeout(guardarBorrador, 800);
+  }
+  form.addEventListener('input', programar);
+  form.addEventListener('change', programar);
+  window.addEventListener('pagehide', guardarBorrador);
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'hidden') guardarBorrador();
+  });
+})();
+</script>
+{% endif %}
 {% endblock %}
