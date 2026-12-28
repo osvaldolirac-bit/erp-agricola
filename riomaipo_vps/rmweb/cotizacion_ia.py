@@ -48,6 +48,7 @@ En obs deja la cuenta: recinto, cotas usadas y resultado. Ejemplo: Living 4,20 x
 Si una medida no está escrita y no se puede leer en el plano, no la inventes: deja cantidad en null y explícalo en dudas.
 Si el plano y el pedido no coinciden, usa el plano para las cantidades y anota la diferencia en dudas.
 No inventes precios. Si el pedido o el documento no trae un precio, deja precio_unitario en null.
+Si el usuario pide precios publicados en sodimac.cl, no inventes esos precios: deja precio_unitario en null y lista cada material nuevo en materiales_sodimac. No pongas ahí retiros, mano de obra ni camiones.
 Si un dato no está, déjalo vacío o null.
 Los montos van en pesos chilenos, sin puntos de miles y sin signo $.
 No calcules gastos generales, utilidad ni IVA. Esos porcentajes los pone el ERP.
@@ -80,7 +81,12 @@ JSON:
     }
   ],
   "notas": "",
-  "dudas": ""
+  "dudas": "",
+  "materiales_sodimac": [
+    {
+      "busqueda": ""
+    }
+  ]
 }
 
 titulo es el nombre corto para la barra del PDF.
@@ -90,7 +96,56 @@ cliente es el nombre del cliente si aparece. Si no aparece, déjalo vacío.
 superficies resume cada recinto o paño leído en los documentos, con sus m2. Si no hay planos ni medidas, deja la lista vacía.
 notas son las condiciones comerciales del pedido: validez, alcance, garantía y forma de pago. Si el pedido no trae condiciones, deja notas vacío.
 dudas anota lo que no quedó claro, incluidas las medidas que no se pudieron leer. Si todo está claro, déjalo vacío.
+materiales_sodimac lleva una búsqueda corta por cada material nuevo cuando el usuario pide precios de sodimac.cl. Si no pidió Sodimac, deja la lista vacía.
 """
+
+PROMPT_SODIMAC = """Actualizas una cotización con precios publicados en sodimac.cl.
+Responde solo con un JSON, sin texto alrededor.
+
+Usa solo los precios de la lista entregada. No inventes precios ni uses precios de memoria.
+Conserva los ítems, cantidades, unidades, título, cliente y notas que el usuario no pidió cambiar.
+Si el usuario ya dio un precio de mano de obra, retiro, camión u otro servicio, consérvalo.
+Para cada material, elige el producto de la lista que corresponde a lo pedido.
+precio_unitario es el precio por la unidad del ítem.
+Si el ítem está en m2 y Sodimac vende por plancha, rollo, galón u otra unidad, convierte con las medidas o el rendimiento escrito en el nombre del producto. Deja en obs el producto, el precio publicado, la unidad de venta y la cuenta.
+Si no puedes convertir sin inventar un rendimiento, usa el precio publicado y la unidad de venta de Sodimac, y explícalo en obs.
+Si un material no está en la lista, deja precio_unitario en null y dilo en dudas.
+Los montos van en pesos chilenos, sin puntos de miles y sin signo $.
+No calcules gastos generales, utilidad ni IVA.
+
+JSON:
+{
+  "tipo_venta": "servicio" | "producto" | "arriendo",
+  "titulo": "",
+  "proyecto": "",
+  "asunto": "",
+  "cliente": "",
+  "validez_dias": null,
+  "items": [
+    {
+      "descripcion": "",
+      "obs": "",
+      "unidad": "",
+      "cantidad": null,
+      "dias_arriendo": null,
+      "precio_unitario": null
+    }
+  ],
+  "superficies": [
+    {
+      "recinto": "",
+      "m2": null,
+      "detalle": ""
+    }
+  ],
+  "notas": "",
+  "dudas": ""
+}
+"""
+
+SODIMAC_BUSQUEDA = "https://www.sodimac.cl/sodimac-cl/search?Ntt="
+MAX_BUSQUEDAS_SODIMAC = 8
+MAX_RESULTADOS_SODIMAC = 4
 
 # Tests replace this. Production leaves it as None.
 GEMINI_READER = None
@@ -144,11 +199,173 @@ def _mime_archivo(blob: bytes, nombre: str, mime: str) -> str:
     return ""
 
 
-def _llamar_gemini(clave: str, pedido: str, archivos: list[tuple[str, str, bytes]] | None = None) -> dict:
+def _pide_sodimac(*textos: str) -> bool:
+    return "SODIMAC" in _plano(" ".join(str(texto or "") for texto in textos))
+
+
+def _precio_publicado(producto: dict) -> tuple[float | None, str]:
+    elegido = None
+    for raw in producto.get("prices") or []:
+        if not isinstance(raw, dict):
+            continue
+        tipo = str(raw.get("type") or "").upper()
+        if elegido is None or tipo == "NORMAL":
+            elegido = raw
+            if tipo == "NORMAL":
+                break
+    if not elegido:
+        return None, ""
+    valor = elegido.get("priceWithoutFormatting")
+    if valor is None:
+        valor = _num(elegido.get("price"))
+    try:
+        precio = float(valor)
+    except (TypeError, ValueError):
+        return None, ""
+    if precio <= 0:
+        return None, ""
+    return precio, str(elegido.get("unit") or "").strip()
+
+
+def _buscar_sodimac(consulta: str) -> list[dict]:
+    consulta = " ".join((consulta or "").split())
+    if not consulta:
+        return []
+    req = urllib.request.Request(
+        SODIMAC_BUSQUEDA + urllib.parse.quote(consulta),
+        headers={
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
+            "Accept": "text/html",
+            "Accept-Language": "es-CL,es;q=0.9",
+        },
+        method="GET",
+    )
+    with urllib.request.urlopen(req, timeout=12) as resp:
+        html = resp.read().decode("utf-8", "replace")
+    marca = re.search(r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', html)
+    if not marca:
+        return []
+    data = json.loads(marca.group(1))
+    resultados = (
+        ((((data.get("props") or {}).get("pageProps") or {}).get("searchProps") or {}).get("searchData") or {}).get("results")
+        or []
+    )
+    hallados = []
+    for raw in resultados:
+        if not isinstance(raw, dict):
+            continue
+        precio, unidad = _precio_publicado(raw)
+        nombre = str(raw.get("displayName") or "").strip()
+        if not nombre or precio is None:
+            continue
+        hallados.append(
+            {
+                "nombre": nombre,
+                "marca": str(raw.get("brand") or "").strip(),
+                "precio": int(round(precio)),
+                "unidad": unidad or "un",
+                "sku": str(raw.get("skuId") or raw.get("productId") or "").strip(),
+            }
+        )
+        if len(hallados) >= MAX_RESULTADOS_SODIMAC:
+            break
+    return hallados
+
+
+def _consultas_sodimac(crudo: dict) -> list[str]:
+    consultas = []
+    for raw in crudo.get("materiales_sodimac") or []:
+        if isinstance(raw, dict):
+            texto = str(raw.get("busqueda") or raw.get("nombre") or "").strip()
+        else:
+            texto = str(raw or "").strip()
+        if texto:
+            consultas.append(texto)
+    if not consultas:
+        for raw in crudo.get("items") or []:
+            if not isinstance(raw, dict):
+                continue
+            desc = str(raw.get("descripcion") or "").strip()
+            plano = _plano(desc)
+            if not desc:
+                continue
+            if (
+                plano.startswith("RETIRO")
+                or "MANO DE OBRA" in plano
+                or "ESCOMBRO" in plano
+                or "CAMION" in plano
+            ):
+                continue
+            consultas.append(desc)
+    vistas = set()
+    unicas = []
+    for consulta in consultas:
+        clave = _plano(consulta)
+        if not clave or clave in vistas:
+            continue
+        vistas.add(clave)
+        unicas.append(consulta[:90])
+        if len(unicas) >= MAX_BUSQUEDAS_SODIMAC:
+            break
+    return unicas
+
+
+def _aplicar_precios_sodimac(clave: str, crudo: dict, pedido: str) -> dict:
+    consultas = _consultas_sodimac(crudo)
+    hallados = []
+    for consulta in consultas:
+        try:
+            productos = _buscar_sodimac(consulta)
+        except Exception:
+            productos = []
+        hallados.append({"busqueda": consulta, "productos": productos})
+    if not any(bloque["productos"] for bloque in hallados):
+        dudas = str(crudo.get("dudas") or "").strip()
+        extra = "No se pudieron leer precios publicados en sodimac.cl."
+        crudo["dudas"] = (dudas + " " + extra).strip()
+        return crudo
+    pedido_precios = "\n\n".join(
+        [
+            "Cotización actual:\n"
+            + json.dumps(
+                {
+                    "tipo_venta": crudo.get("tipo_venta"),
+                    "titulo": crudo.get("titulo"),
+                    "proyecto": crudo.get("proyecto"),
+                    "asunto": crudo.get("asunto"),
+                    "cliente": crudo.get("cliente"),
+                    "validez_dias": crudo.get("validez_dias"),
+                    "items": crudo.get("items") or [],
+                    "superficies": crudo.get("superficies") or [],
+                    "notas": crudo.get("notas"),
+                    "dudas": crudo.get("dudas"),
+                },
+                ensure_ascii=False,
+            ),
+            "Pedido:\n" + pedido,
+            "Precios publicados hoy en sodimac.cl:\n" + json.dumps(hallados, ensure_ascii=False),
+            "Devuelve la cotización completa. Imputa el precio unitario de cada material con esa lista.",
+        ]
+    )
+    actualizado = _llamar_gemini(clave, pedido_precios, [], prompt=PROMPT_SODIMAC)
+    if not isinstance(actualizado, dict) or not actualizado.get("items"):
+        dudas = str(crudo.get("dudas") or "").strip()
+        extra = "Se leyeron precios de sodimac.cl, pero no se pudieron imputar."
+        crudo["dudas"] = (dudas + " " + extra).strip()
+        return crudo
+    return actualizado
+
+
+def _llamar_gemini(
+    clave: str,
+    pedido: str,
+    archivos: list[tuple[str, str, bytes]] | None = None,
+    prompt: str | None = None,
+) -> dict:
     archivos = archivos or []
     if GEMINI_READER is not None:
         return GEMINI_READER(clave, pedido, archivos)
-    partes = [{"text": PROMPT}]
+    partes = [{"text": prompt or PROMPT}]
     if pedido:
         partes.append({"text": "Pedido:\n" + pedido})
     for indice, (nombre, mime, blob) in enumerate(archivos, 1):
@@ -485,9 +702,23 @@ def armar_desde_pedido(db) -> dict:
             for p in catalogo[:80]
         )
         partes_pedido.append("Catálogo de la empresa:\n" + nombres)
+    textos_sodimac = [pedido, str((previo or {}).get("pedido") or "")]
+    for mensaje in (previo or {}).get("mensajes") or []:
+        if isinstance(mensaje, dict):
+            textos_sodimac.append(str(mensaje.get("texto") or ""))
+    pide_sodimac = _pide_sodimac(*textos_sodimac)
+    if pide_sodimac:
+        partes_pedido.append(
+            "El usuario pidió precios publicados en sodimac.cl. "
+            "No inventes esos precios: deja precio_unitario en null. "
+            "En materiales_sodimac lista cada material nuevo con una búsqueda corta para sodimac.cl. "
+            "No incluyas retiros, mano de obra ni camiones."
+        )
     pedido_modelo = "\n\n".join(partes_pedido).strip()
     try:
         crudo = _llamar_gemini(clave, pedido_modelo, archivos)
+        if pide_sodimac:
+            crudo = _aplicar_precios_sodimac(clave, crudo, pedido_modelo)
     except Exception as exc:
         return {"ok": False, "msg": str(exc) or "No se pudo armar la cotización."}
     if tipo_pedido in TIPOS_VENTA:
