@@ -72,10 +72,14 @@ def _activate_session(
 
 
 def _maybe_alert_login(*, email: str, exitoso: bool, tenant_slug: str | None = None) -> None:
-    """Alerta SMTP de ingreso — sin spam en DEMO público ni cuentas internas."""
+    """Alerta SMTP de ingreso exitoso o de acceso rechazado.
+
+    El DEMO público no avisa ingresos exitosos. Un acceso rechazado sí avisa,
+    usando el correo del tenant DEMO. Las cuentas internas siguen sin alerta.
+    """
     em = (email or "").strip().lower()
     slug = (tenant_slug or "").strip().lower()
-    if slug == "demo":
+    if exitoso and slug == "demo":
         return
     try:
         from erp_correo_html import omitir_alerta_acceso
@@ -90,11 +94,10 @@ def _maybe_alert_login(*, email: str, exitoso: bool, tenant_slug: str | None = N
             "osvaldolirac@gmail.com",
         }:
             return
-    if not exitoso:
-        return
     try:
-        mod = get_erp_module_for(slug or "concepcion")
-        mod.enviar_correo_alerta(email or "desconocido", exitoso=True)
+        alert_slug = slug or ("demo" if not exitoso else "concepcion")
+        mod = get_erp_module_for(alert_slug)
+        mod.enviar_correo_alerta(email or "desconocido", exitoso=exitoso)
     except Exception:
         pass
 
@@ -219,6 +222,7 @@ def login():
                 )
             except Exception:
                 pass
+            _maybe_alert_login(email=email, exitoso=False, tenant_slug="demo")
         elif len(matches) == 1:
             m = matches[0]
             _maybe_alert_login(email=email, exitoso=True, tenant_slug=m["slug"])
