@@ -22,7 +22,7 @@ from flask import (
 from io import BytesIO
 
 from rmweb import core
-from rmweb.tenants import get_tenant, list_tenants
+from rmweb.tenants import get_tenant, list_tenants, modulo_visible
 from rmweb.pricing import pricing_context
 from rmweb.mail_alertas import enviar_correo_alerta, enviar_correo_alerta_pago
 from rmweb.master_bitacora import log_master_bitacora
@@ -236,6 +236,14 @@ p{margin:0;color:#5f6b64;font-size:1.02rem;line-height:1.45}
             core.init_db(ten.get("db"), ten.get("empresa_default"))
             _TENANT_DB_INIT.add(init_key)
 
+    if session.get("auth_ok") and session.get("cotizacion_ia_borrador"):
+        try:
+            from rmweb.cotizacion_ia import migrar_borrador_sesion
+
+            migrar_borrador_sesion()
+        except Exception:
+            pass
+
 
 
 @app.before_request
@@ -300,6 +308,7 @@ def inject_globals():
         "estados_cot": getattr(core, "ESTADOS_COT", ()),
         "cxc_estado_label": core.cxc_estado_label,
         "cxc_estado_class": core.cxc_estado_class,
+        "nombre_cotizacion": core.nombre_pantalla_cotizacion,
         "auth_user": session.get("auth_user", ""),
         "auth_nombre": session.get("auth_nombre", ""),
         "auth_tipo": session.get("auth_tipo", ""),
@@ -312,7 +321,35 @@ def inject_globals():
     }
     ctx.update(pricing_context(slug))
     ctx.update(_demo_prueba_context(slug, session.get("auth_fecha_expira")))
+    ctx["modulo_visible"] = lambda mod: modulo_visible(slug, mod)
     return ctx
+
+
+_MODULO_PATH_PREFIXES: dict[str, tuple[str, ...]] = {
+    "arriendos": ("/arriendos",),
+    "mercadolibre": ("/ml", "/mercadolibre"),
+    "taller_ot": ("/taller",),
+}
+
+
+@app.before_request
+def _guard_modulos_ocultos():
+    """Cierra por URL los módulos que el menú oculta según el rubro."""
+    if request.endpoint in SESSION_PASSIVE_ENDPOINTS or request.endpoint in {
+        "login", "logout", "favicon", "static",
+    }:
+        return None
+    slug = (session.get("tenant_slug") or "").strip().lower()
+    if not slug:
+        return None
+    path = (request.path or "").lower()
+    for mod, prefixes in _MODULO_PATH_PREFIXES.items():
+        if not modulo_visible(slug, mod) and any(
+            path == p or path.startswith(p + "/") for p in prefixes
+        ):
+            flash("Este módulo no está disponible en su tenant.", "warning")
+            return redirect(url_for("dashboard"))
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -900,15 +937,25 @@ def _fecha_cotizacion_form(raw: str | None) -> str:
     return d.isoformat()
 
 
-def _form_pct(name: str, default: float) -> float:
-    """Lee % del formulario; «0» es válido (no cae al default por falsy)."""
-    raw = request.form.get(name)
-    if raw is None or str(raw).strip() == "":
-        return float(default)
+def _form_iva_pct(edit, default_nuevo: float) -> float:
+    """IVA de la cotización. En blanco significa 0: el usuario lo borró."""
+    raw = request.form.get("iva_pct")
+    if raw is None:
+        if edit:
+            prev = core.cotizacion_iva_pct(edit, default=default_nuevo)
+            return float(default_nuevo if prev is None else prev)
+        return float(default_nuevo)
+    if str(raw).strip() == "":
+        return 0.0
     try:
         return float(str(raw).strip().replace(",", "."))
     except (TypeError, ValueError):
-        return float(default)
+        return 0.0
+
+
+def _form_pct(name: str, default: float) -> float:
+    """GG y utilidad. En blanco significa 0: el usuario lo borró. «0» es válido."""
+    return core.pct_formulario(request.form.get(name), default)
 
 
 @app.route("/cotizaciones/")
@@ -922,7 +969,7 @@ def cotizaciones_list():
         pass
     rows = db.execute(
         """
-        SELECT c.id, c.folio, c.fecha, c.estado, c.total, c.asunto, c.proyecto, c.titulo,
+        SELECT c.id, c.folio, c.fecha, c.estado, c.version, c.total, c.asunto, c.proyecto, c.titulo,
                COALESCE(c.tipo_venta,'servicio') AS tipo_venta,
                COALESCE(c.tipo_cotizacion,'normal') AS tipo_cotizacion,
                c.centro_costo_id,
@@ -939,11 +986,19 @@ def cotizaciones_list():
     sum_apr = sum(float(r["total"] or 0) for r in rows if r["estado"] == "aprobada")
     sum_rec = sum(float(r["total"] or 0) for r in rows if r["estado"] == "rechazada")
     conv = (n_apr / n_total * 100) if n_total else 0
+    anio_util = core.hoy_chile().year
+    utilidad = core.resumen_utilidad_cotizaciones(db, anio_util)
+    from rmweb.cotizacion_ia import tomar_borrador
+
+    borrador_ia = tomar_borrador(db)
     db.close()
     return render_template(
         "cotizaciones/lista.html",
         active="cotizaciones",
+        borrador_ia=borrador_ia,
         rows=rows,
+        anio_util=anio_util,
+        utilidad=utilidad,
         kpis={
             "n_total": n_total,
             "sum_total": sum_total,
@@ -953,6 +1008,26 @@ def cotizaciones_list():
             "sum_rec": sum_rec,
             "conv": conv,
         },
+    )
+
+
+@app.route("/cotizaciones/utilidad")
+@login_required
+def cotizaciones_utilidad():
+    anio = request.args.get("anio", type=int) or core.hoy_chile().year
+    db = core.conn()
+    resumen = core.resumen_utilidad_cotizaciones(db, anio)
+    db.close()
+    if anio not in resumen["anios"]:
+        anio = resumen["anios"][0] if resumen["anios"] else anio
+        db = core.conn()
+        resumen = core.resumen_utilidad_cotizaciones(db, anio)
+        db.close()
+    return render_template(
+        "cotizaciones/utilidad.html",
+        active="utilidad",
+        anio=anio,
+        resumen=resumen,
     )
 
 
@@ -989,7 +1064,26 @@ def cotizaciones_form(cot_id: int | None = None):
             if not core._is_gg_line(it["descripcion"]) and not core._is_util_line(it["descripcion"])
         ]
 
+    ia = None
+    ia_aviso = ""
+    if not edit and request.method == "GET":
+        from rmweb.cotizacion_ia import limpiar_borrador, tomar_borrador
+
+        if request.args.get("descartar"):
+            limpiar_borrador(db)
+        else:
+            # nueva=1 ya no borra una cotización armada y todavía no guardada.
+            ia = tomar_borrador(db)
+        from rmweb.cotizacion_ia import borrador_armado
+
+        if ia and not borrador_armado(ia):
+            ia = None
+        if ia:
+            ia_aviso = ia.get("aviso") or ""
+            items = ia.get("items") or []
     cliente_actual = int(edit["cliente_id"]) if edit and edit["cliente_id"] else None
+    if ia and ia.get("cliente_id"):
+        cliente_actual = int(ia["cliente_id"])
     clientes = _clientes_para_cotizacion(db, cliente_actual)
 
     iva_def = core.param(db, "iva", 19)
@@ -1005,11 +1099,17 @@ def cotizaciones_form(cot_id: int | None = None):
             flash("Seleccione un cliente válido", "danger")
             db.close()
             return redirect(url_for("cotizaciones_form", cot_id=cot_id) if edit else url_for("cotizaciones_form"))
-        version = (request.form.get("version") or "1").strip().lstrip("Vv") or "1"
         titulo = (request.form.get("titulo") or "").strip() or None
         proyecto = (request.form.get("proyecto") or "").strip() or None
         asunto = (request.form.get("asunto") or "").strip() or None
         estado = request.form.get("estado") or "borrador"
+        version = core.version_al_guardar(
+            edit["version"] if edit else "borrador",
+            request.form.get("version"),
+            editando=bool(edit),
+            estado=estado,
+            estado_anterior=(edit["estado"] if edit else "borrador"),
+        )
         try:
             fecha = _fecha_cotizacion_form(request.form.get("fecha"))
         except ValueError:
@@ -1019,7 +1119,7 @@ def cotizaciones_form(cot_id: int | None = None):
         validez = int(request.form.get("validez") or validez_def)
         gg_pct = _form_pct("gg_pct", gg_def)
         utilidad_pct = _form_pct("utilidad_pct", util_def)
-        iva_pct = _form_pct("iva_pct", iva_def) / 100.0
+        iva_pct = _form_iva_pct(edit, iva_def) / 100.0
         notas = (request.form.get("notas") or "").strip() or None
         tipo_venta = (request.form.get("tipo_venta") or "servicio").strip().lower()
         if tipo_venta not in {"servicio", "producto", "arriendo"}:
@@ -1125,21 +1225,22 @@ def cotizaciones_form(cot_id: int | None = None):
                       cliente_id=?, asunto=?, proyecto=?, estado=?, fecha=?, validez_dias=?,
                       version=?, titulo=?, gg_pct=?, utilidad_pct=?,
                       gg_monto=?, utilidad_monto=?, valor_neto=?,
-                      subtotal=?, iva=?, total=?, notas=?, tipo_venta=?
+                      subtotal=?, iva=?, total=?, notas=?, tipo_venta=?, iva_pct=?
                     WHERE id=?
                     """,
                     (
                         cliente_id, asunto, proyecto, estado, fecha, validez,
                         version, titulo, gg_pct, utilidad_pct,
                         tots["gg_monto"], tots["utilidad_monto"], tots["valor_neto"],
-                        tots["subtotal"], tots["iva"], tots["total"], notas, tipo_venta, edit["id"],
+                        tots["subtotal"], tots["iva"], tots["total"], notas, tipo_venta,
+                        round(iva_pct * 100.0, 2), edit["id"],
                     ),
                 )
                 db.execute("DELETE FROM cotizacion_items WHERE cotizacion_id=?", (edit["id"],))
                 cid = edit["id"]
                 folio = edit["folio"]
             else:
-                folio = core.next_code(db, "cotizaciones", "folio", "COT")
+                folio = core.siguiente_folio_cotizacion(db, fecha)
                 cur = db.cursor()
                 try:
                     cur.execute(
@@ -1147,8 +1248,9 @@ def cotizaciones_form(cot_id: int | None = None):
                         INSERT INTO cotizaciones
                         (folio, cliente_id, asunto, proyecto, estado, fecha, validez_dias,
                          version, titulo, gg_pct, utilidad_pct,
-                         gg_monto, utilidad_monto, valor_neto, subtotal, iva, total, notas, tipo_venta)
-                        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                         gg_monto, utilidad_monto, valor_neto, subtotal, iva, total, notas, tipo_venta,
+                         iva_pct)
+                        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                         """,
                         (
                             folio, cliente_id, asunto, proyecto, estado,
@@ -1156,6 +1258,7 @@ def cotizaciones_form(cot_id: int | None = None):
                             version, titulo, gg_pct, utilidad_pct,
                             tots["gg_monto"], tots["utilidad_monto"], tots["valor_neto"],
                             tots["subtotal"], tots["iva"], tots["total"], notas, tipo_venta,
+                            round(iva_pct * 100.0, 2),
                         ),
                     )
                 except sqlite3.IntegrityError:
@@ -1173,6 +1276,8 @@ def cotizaciones_form(cot_id: int | None = None):
                 """,
                 [(cid, *ln) for ln in lineas],
             )
+            core.refrescar_concepto_cxc(db, cid)
+            core.refrescar_cuenta_mo(db, cid)
             db.commit()
             cxc_doc = None
             stock_msg = None
@@ -1202,6 +1307,9 @@ def cotizaciones_form(cot_id: int | None = None):
             else:
                 log_movimiento_demo("COTIZACION", msg)
                 flash(msg, "ok")
+            from rmweb.cotizacion_ia import limpiar_borrador
+
+            limpiar_borrador(db)
             db.close()
             return redirect(url_for("cotizaciones_detalle", cot_id=cid))
 
@@ -1211,6 +1319,13 @@ def cotizaciones_form(cot_id: int | None = None):
         titulo_default = (clientes[0]["razon_social"] or "").upper()
     if edit and edit["titulo"]:
         titulo_default = edit["titulo"]
+    elif ia and ia.get("titulo"):
+        titulo_default = ia["titulo"]
+    elif ia and ia.get("cliente_id") and clientes:
+        for cli in clientes:
+            if int(cli["id"]) == int(ia["cliente_id"]):
+                titulo_default = (cli["razon_social"] or "").upper()
+                break
 
     productos_arriendo = []
     if not edit or (edit and (edit["tipo_venta"] or "servicio") == "arriendo"):
@@ -1241,9 +1356,13 @@ def cotizaciones_form(cot_id: int | None = None):
         gg_def=gg_def,
         util_def=util_def,
         iva_def=iva_def,
+        iva_cot=core.cotizacion_iva_pct(edit, default=None) if edit else None,
         validez_def=validez_def,
+        condiciones_def=core.CONDICIONES_COTIZACION_DEFECTO,
         hoy=core.hoy_chile().isoformat(),
-        slots=16,
+        slots=max(16, len(items or [])),
+        ia=ia,
+        ia_aviso=ia_aviso,
     )
 
 
@@ -1285,6 +1404,8 @@ def cotizaciones_detalle(cot_id: int):
         "SELECT id, folio, estado FROM arriendo_contratos WHERE cotizacion_id=? LIMIT 1",
         (cot_id,),
     ).fetchone()
+    mo = core.cargar_etiqueta_mo(db, cot_id, items)
+    db.commit()
     db.close()
     return render_template(
         "cotizaciones/detalle.html",
@@ -1293,7 +1414,101 @@ def cotizaciones_detalle(cot_id: int):
         items=items,
         cxc=cxc,
         contrato_arriendo=contrato_arriendo,
+        mo=mo,
+        etiqueta=(request.args.get("etiqueta") or "").strip().lower(),
+        bancos=core.BANCOS_PAGO,
     )
+
+
+@app.route("/cotizaciones/<int:cot_id>/mo/contratista", methods=["POST"])
+@login_required
+def cotizaciones_mo_contratista(cot_id: int):
+    db = core.conn()
+    ok, err = core.asignar_contratista_cotizacion(
+        db,
+        cot_id,
+        request.form.get("contratista_id"),
+        request.form.get("nuevo") or "",
+    )
+    if ok:
+        db.commit()
+        flash("Contratista guardado en la cotización.", "ok")
+    else:
+        db.rollback()
+        flash(err, "danger")
+    db.close()
+    return redirect(url_for("cotizaciones_detalle", cot_id=cot_id, etiqueta="mo"))
+
+
+@app.route("/cotizaciones/<int:cot_id>/mo/abono", methods=["POST"])
+@login_required
+def cotizaciones_mo_abono(cot_id: int):
+    db = core.conn()
+    fecha = (request.form.get("fecha") or "").strip() or core.hoy_chile().isoformat()
+    if (request.form.get("nuevo") or "").strip() or (request.form.get("contratista_id") or "").strip():
+        ok_ct, err_ct = core.asignar_contratista_cotizacion(
+            db,
+            cot_id,
+            request.form.get("contratista_id"),
+            request.form.get("nuevo") or "",
+        )
+        if not ok_ct:
+            db.rollback()
+            flash(err_ct, "danger")
+            db.close()
+            return redirect(url_for("cotizaciones_detalle", cot_id=cot_id, etiqueta="mo"))
+    ok, err = core.registrar_abono_mo(
+        db,
+        cot_id,
+        fecha,
+        request.form.get("monto"),
+        (request.form.get("medio") or "Transferencia").strip(),
+        (request.form.get("nota") or "").strip() or None,
+        request.form.get("banco") or "",
+    )
+    if ok:
+        db.commit()
+        flash("Abono al contratista registrado.", "ok")
+    else:
+        db.rollback()
+        flash(err, "danger")
+    db.close()
+    return redirect(url_for("cotizaciones_detalle", cot_id=cot_id, etiqueta="mo"))
+
+
+@app.route("/cotizaciones/<int:cot_id>/obra/gasto", methods=["POST"])
+@login_required
+def cotizaciones_obra_gasto(cot_id: int):
+    db = core.conn()
+    ok, err = core.imputar_gasto_cotizacion(
+        db,
+        cot_id,
+        request.form.get("factura_id"),
+        request.form.get("monto"),
+    )
+    if ok:
+        db.commit()
+        flash("Gasto imputado a la cotización.", "ok")
+    else:
+        db.rollback()
+        flash(err, "danger")
+    db.close()
+    return redirect(url_for("cotizaciones_detalle", cot_id=cot_id, etiqueta="mo"))
+
+
+@app.route("/cotizaciones/<int:cot_id>/obra/gasto/<int:imputacion_id>/quitar", methods=["POST"])
+@login_required
+def cotizaciones_obra_gasto_quitar(cot_id: int, imputacion_id: int):
+    db = core.conn()
+    ok, err = core.quitar_gasto_cotizacion(db, cot_id, imputacion_id)
+    if ok:
+        db.commit()
+        flash("Imputación quitada de la cotización.", "ok")
+    else:
+        db.rollback()
+        flash(err, "danger")
+    db.close()
+    return redirect(url_for("cotizaciones_detalle", cot_id=cot_id, etiqueta="mo"))
 
 
 @app.route("/cotizaciones/<int:cot_id>/pdf")
@@ -1317,17 +1532,19 @@ def cotizaciones_pdf(cot_id: int):
         (cot_id,),
     ).fetchall()
     empresa = db.execute("SELECT * FROM empresa WHERE id=1").fetchone()
-    iva_pct = core.param(db, "iva", 19) / 100.0
-    db.close()
     if not cot:
+        db.close()
         flash("Cotización no encontrada", "danger")
         return redirect(url_for("cotizaciones_list"))
+    iva_guardado = core.cotizacion_iva_pct(cot, core.param(db, "iva", 19))
+    iva_pct = float(0 if iva_guardado is None else iva_guardado) / 100.0
+    db.close()
     pdf = core.cotizacion_pdf_bytes(cot, items, empresa, iva_pct=iva_pct)
     return send_file(
         BytesIO(pdf),
         mimetype="application/pdf",
         as_attachment=True,
-        download_name=f"{cot['folio']}.pdf",
+        download_name=core.cotizacion_nombre_pdf(cot),
     )
 
 
@@ -1358,12 +1575,17 @@ def cotizaciones_estado(cot_id: int):
     from rmweb import ops as _ops
     _ops.ensure_ops_schema(db)
     prev = db.execute(
-        "SELECT estado, cliente_id FROM cotizaciones WHERE id=?",
+        "SELECT estado, cliente_id, version FROM cotizaciones WHERE id=?",
         (cot_id,),
     ).fetchone()
     prev_estado = (prev["estado"] if prev else "borrador") or "borrador"
+    prev_version = (prev["version"] if prev else "borrador") or "borrador"
     prev_cliente_id = int(prev["cliente_id"] or 0) if prev else 0
-    db.execute("UPDATE cotizaciones SET estado=? WHERE id=?", (estado, cot_id))
+    version = core.version_al_cambiar_estado(prev_version, estado, prev_estado)
+    db.execute(
+        "UPDATE cotizaciones SET estado=?, version=? WHERE id=?",
+        (estado, version, cot_id),
+    )
     db.commit()
     cxc_doc = None
     stock_msg = None
@@ -1380,12 +1602,14 @@ def cotizaciones_estado(cot_id: int):
                 db.execute("DELETE FROM abonos WHERE cuenta_id=?", (cxc_id,))
                 db.execute("DELETE FROM cuentas WHERE id=?", (cxc_id,))
             db.execute(
-                "UPDATE cotizaciones SET estado=?, cxc_id=NULL WHERE id=?",
-                (prev_estado, cot_id),
+                "UPDATE cotizaciones SET estado=?, version=?, cxc_id=NULL WHERE id=?",
+                (prev_estado, prev_version, cot_id),
             )
             db.commit()
             err = stock_msg or arriendo_msg or "No se pudo aprobar"
             flash(err, "danger")
+            core.refrescar_cuenta_mo(db, cot_id)
+            db.commit()
             db.close()
             return redirect(url_for("cotizaciones_detalle", cot_id=cot_id))
         try:
@@ -1396,7 +1620,9 @@ def cotizaciones_estado(cot_id: int):
                 ppto_msg = None
         except Exception:
             ppto_msg = None
-        db.commit()
+            db.commit()
+    core.refrescar_cuenta_mo(db, cot_id)
+    db.commit()
     if prev_cliente_id:
         cur_cli = db.execute("SELECT cliente_id FROM cotizaciones WHERE id=?", (cot_id,)).fetchone()
         if cur_cli and int(cur_cli["cliente_id"] or 0) != prev_cliente_id:
@@ -1431,7 +1657,7 @@ def cuentas_list():
     core.scrub_import_labels(db)
     core.sync_cuenta_cotizacion_links(db)
     sql = """
-        SELECT cu.*, cl.razon_social AS cliente, cot.folio AS cot_folio
+        SELECT cu.*, cl.razon_social AS cliente, cot.folio AS cot_folio, cot.version AS cot_version, cot.estado AS cot_estado
         FROM cuentas cu
         LEFT JOIN clientes cl ON cl.id=cu.cliente_id
         LEFT JOIN cotizaciones cot ON cot.id=cu.cotizacion_id
@@ -1532,6 +1758,7 @@ def _reorder_by_ids(rows: list, ids_csv: str | None, *, id_key: str = "id") -> l
 
 
 def _load_vista360(db, cid: int | None):
+    core._ensure_columns(db, "abonos", [("banco", "TEXT")])
     core.scrub_import_labels(db)
     core.sync_cuenta_cotizacion_links(db)
     cli = db.execute("SELECT * FROM clientes WHERE id=?", (cid,)).fetchone() if cid else None
@@ -1542,7 +1769,7 @@ def _load_vista360(db, cid: int | None):
     if cid:
         rows = db.execute(
             """
-            SELECT cu.*, cot.folio AS cot_folio
+            SELECT cu.*, cot.folio AS cot_folio, cot.version AS cot_version, cot.estado AS cot_estado
             FROM cuentas cu
             LEFT JOIN cotizaciones cot ON cot.id = cu.cotizacion_id
             WHERE cu.cliente_id=?
@@ -1560,9 +1787,9 @@ def _load_vista360(db, cid: int | None):
         deuda = sum(float(x["saldo"] or 0) for x in cuentas)
         abono_rows = db.execute(
             """
-            SELECT a.id, a.fecha, a.monto, a.medio, a.nota,
+            SELECT a.id, a.fecha, a.monto, a.medio, a.banco, a.nota,
                    cu.documento, cu.num_factura, cu.cotizacion_id,
-                   cot.folio AS cot_folio
+                   cot.folio AS cot_folio, cot.version AS cot_version, cot.estado AS cot_estado
             FROM abonos a
             JOIN cuentas cu ON cu.id=a.cuenta_id
             LEFT JOIN cotizaciones cot ON cot.id = cu.cotizacion_id
@@ -1579,7 +1806,7 @@ def _load_vista360(db, cid: int | None):
             abonos.append(d)
         cots = db.execute(
             """
-            SELECT id, folio, fecha, estado, total,
+            SELECT id, folio, version, estado, fecha, total, proyecto, asunto,
                    COALESCE(titulo, asunto, proyecto,'') AS titulo
             FROM cotizaciones
             WHERE cliente_id=?
@@ -1587,6 +1814,15 @@ def _load_vista360(db, cid: int | None):
             """,
             (cid,),
         ).fetchall()
+        cots = [
+            {
+                **dict(r),
+                "nombre": core.nombre_visible_cotizacion(
+                    r["folio"], r["version"], r["estado"], r["proyecto"], r["asunto"]
+                ),
+            }
+            for r in cots
+        ]
     return cli, cuentas, abonos, cots, deuda
 
 
@@ -1601,7 +1837,7 @@ def cuentas_360():
     if not cid and clientes:
         cid = clientes[0]["id"]
     cli, cuentas, abonos, cots, deuda = _load_vista360(db, cid)
-    sum_abonos = sum(float(a["monto"] or 0) for a in abonos)
+    resumen = core.resumen_vista360(abonos, cots)
     db.close()
     return render_template(
         "cuentas/vista360.html",
@@ -1611,7 +1847,8 @@ def cuentas_360():
         cli=cli,
         cuentas=cuentas,
         abonos=abonos,
-        sum_abonos=sum_abonos,
+        sum_abonos=resumen["sum_abonos"],
+        resumen=resumen,
         cots=cots,
         deuda=deuda,
     )
@@ -1730,13 +1967,19 @@ def cuentas_detalle(cuenta_id: int):
     from rmweb import ml as mlmod
 
     db = core.conn()
+    core._ensure_columns(db, "abonos", [("banco", "TEXT")])
     cuenta = db.execute(
         """
         SELECT cu.*, cl.razon_social, cl.rut AS cliente_rut,
                cl.email AS cliente_email, cl.telefono AS cliente_telefono,
-               cl.contacto AS cliente_contacto
+               cl.contacto AS cliente_contacto,
+               cot.id AS cot_id, cot.folio AS cot_folio, cot.version AS cot_version,
+               cot.estado AS cot_estado, cot.proyecto AS cot_proyecto,
+               cot.asunto AS cot_asunto
         FROM cuentas cu
-        LEFT JOIN clientes cl ON cl.id=cu.cliente_id WHERE cu.id=?
+        LEFT JOIN clientes cl ON cl.id=cu.cliente_id
+        LEFT JOIN cotizaciones cot ON cot.id=cu.cotizacion_id
+        WHERE cu.id=?
         """,
         (cuenta_id,),
     ).fetchone()
@@ -1794,12 +2037,26 @@ def cuentas_detalle(cuenta_id: int):
         )
 
     ml_demo_ro = (session.get("tenant_slug") or "").strip().lower() == "comercial-demo"
+    cot_id = cuenta["cot_id"] if cuenta["cot_folio"] else None
+    cot_nombre = (
+        core.nombre_visible_cotizacion(
+            cuenta["cot_folio"],
+            cuenta["cot_version"],
+            cuenta["cot_estado"],
+            cuenta["cot_proyecto"],
+            cuenta["cot_asunto"],
+        )
+        if cot_id
+        else None
+    )
     db.close()
     return render_template(
         "cuentas/detalle.html",
         active="cuentas",
         cuenta=cuenta,
         abonos=abonos,
+        cot_id=cot_id,
+        cot_nombre=cot_nombre,
         mp_ready=mp_ready and not ml_demo_ro,
         mp_link=None if ml_demo_ro else mp_link,
         mp_link_stale=False if ml_demo_ro else mp_link_stale,
@@ -1852,6 +2109,7 @@ def cuentas_link_pago(cuenta_id: int):
 @login_required
 def cuentas_pdf(cuenta_id: int):
     db = core.conn()
+    core._ensure_columns(db, "abonos", [("banco", "TEXT")])
     cuenta = db.execute(
         """
         SELECT cu.*, cl.razon_social, cl.rut AS cliente_rut,
@@ -1867,13 +2125,36 @@ def cuentas_pdf(cuenta_id: int):
         flash("Documento no encontrado", "danger")
         return redirect(url_for("cuentas_list"))
     abonos = db.execute(
-        "SELECT fecha, monto, medio, nota FROM abonos WHERE cuenta_id=? "
+        "SELECT fecha, monto, medio, banco, nota FROM abonos WHERE cuenta_id=? "
         "ORDER BY date(fecha) DESC, id DESC",
         (cuenta_id,),
     ).fetchall()
+    cot = None
+    items = []
+    cot_id = cuenta["cotizacion_id"] if "cotizacion_id" in cuenta.keys() else None
+    if cot_id:
+        cot = db.execute(
+            """
+            SELECT c.*, cl.razon_social
+            FROM cotizaciones c
+            LEFT JOIN clientes cl ON cl.id = c.cliente_id
+            WHERE c.id=?
+            """,
+            (cot_id,),
+        ).fetchone()
+        items = db.execute(
+            """
+            SELECT descripcion, COALESCE(obs, '') AS obs, unidad, cantidad,
+                   precio_unitario, total
+            FROM cotizacion_items
+            WHERE cotizacion_id=?
+            ORDER BY COALESCE(orden, 0), id
+            """,
+            (cot_id,),
+        ).fetchall()
     empresa = db.execute("SELECT * FROM empresa WHERE id=1").fetchone()
     db.close()
-    pdf = core.cuenta_pdf_bytes(cuenta, abonos, empresa)
+    pdf = core.cuenta_pdf_bytes(cuenta, abonos, empresa, cot=cot, items=items)
     return send_file(
         BytesIO(pdf),
         mimetype="application/pdf",
@@ -1888,9 +2169,10 @@ def cuentas_abono(cuenta_id: int):
     db = core.conn()
     core.scrub_import_labels(db)
     core.sync_cuenta_cotizacion_links(db)
+    core._ensure_columns(db, "abonos", [("banco", "TEXT")])
     cuenta = db.execute(
         """
-        SELECT cu.*, cl.razon_social, cot.folio AS cot_folio
+        SELECT cu.*, cl.razon_social, cot.folio AS cot_folio, cot.version AS cot_version, cot.estado AS cot_estado
         FROM cuentas cu
         LEFT JOIN clientes cl ON cl.id=cu.cliente_id
         LEFT JOIN cotizaciones cot ON cot.id=cu.cotizacion_id
@@ -1921,14 +2203,17 @@ def cuentas_abono(cuenta_id: int):
     if request.method == "POST":
         monto = float(request.form.get("monto") or 0)
         medio = (request.form.get("medio") or "Transferencia").strip() or "Transferencia"
+        banco, err_banco = core.banco_de_formulario(medio, request.form.get("banco") or "")
         nota = (request.form.get("nota") or "").strip() or None
         fecha = (request.form.get("fecha") or "").strip() or core.hoy_chile().isoformat()
         if monto <= 0 or monto > saldo + 0.001:
             flash("Monto inválido: debe ser mayor a 0 y no superar el saldo", "danger")
+        elif err_banco:
+            flash(err_banco, "danger")
         else:
             db.execute(
-                "INSERT INTO abonos (cuenta_id, fecha, monto, medio, nota) VALUES (?,?,?,?,?)",
-                (cuenta_id, fecha, monto, medio, nota),
+                "INSERT INTO abonos (cuenta_id, fecha, monto, medio, banco, nota) VALUES (?,?,?,?,?,?)",
+                (cuenta_id, fecha, monto, medio, banco, nota),
             )
             core.recalc_cuenta(db, cuenta_id)
             db.commit()
@@ -1958,7 +2243,7 @@ def cuentas_abono(cuenta_id: int):
                         factura=fac_disp or str(cuenta["num_factura"] or ""),
                         monto_abono=monto,
                         monto_fmt=core.clp(monto),
-                        medio=medio,
+                        medio=core.texto_medio_banco(medio, banco),
                         fecha=fecha,
                         saldo_nuevo=saldo_nuevo,
                         saldo_fmt=core.clp(saldo_nuevo),
@@ -1971,7 +2256,7 @@ def cuentas_abono(cuenta_id: int):
             return redirect(url_for("cuentas_detalle", cuenta_id=cuenta_id))
 
     abonos = db.execute(
-        "SELECT fecha, monto, medio, nota FROM abonos WHERE cuenta_id=? ORDER BY id DESC",
+        "SELECT fecha, monto, medio, banco, nota FROM abonos WHERE cuenta_id=? ORDER BY id DESC",
         (cuenta_id,),
     ).fetchall()
     doc_disp, fac_disp = core.cuenta_doc_factura_display(dict(cuenta))
@@ -1986,6 +2271,7 @@ def cuentas_abono(cuenta_id: int):
         doc_display=doc_disp,
         factura_display=fac_disp,
         medios=medios,
+        bancos=core.BANCOS_PAGO,
         today=core.hoy_chile().isoformat(),
         saldo_int=saldo_int,
         mitad=int(round(saldo / 2)),
@@ -2596,17 +2882,22 @@ def admin_usuario_editar(uid: int):
 
 
 from rmweb.ops_views import register_ops_routes
-from rmweb.ops_views import register_ops_routes
 from rmweb.ops_oc_views import register_oc_routes
 from rmweb.ml_views import register_ml_routes
+from rmweb.taller_views import register_taller_routes
+from rmweb.rrhh_views import register_rrhh_routes
 
 register_ops_routes(app, login_required)
 register_oc_routes(app, login_required)
 register_ml_routes(app, login_required)
+register_taller_routes(app, login_required)
+register_rrhh_routes(app, login_required)
 
 from rmweb.compra_link import register_compra_link_routes
+from rmweb.cotizacion_ia import register_cotizacion_ia_routes
 
 register_compra_link_routes(app, login_required)
+register_cotizacion_ia_routes(app, login_required)
 
 
 def create_app():

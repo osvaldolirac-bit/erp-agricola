@@ -3,16 +3,33 @@
 {% block content %}
 <div class="page-head">
   <div>
-    <h1>{% if edit %}Modificar {{ edit.folio }}{% else %}Nueva cotización{% endif %}</h1>
+    <h1>{% if edit %}Modificar {{ nombre_cotizacion(edit) }}{% else %}Nueva cotización{% endif %}</h1>
     <p>Ítems de obra · subtotal · gastos generales · utilidad · IVA · total.</p>
   </div>
   <div class="d-flex gap-2">
     {% if edit %}
     <a class="btn btn-info text-white" href="{{ url_for('cotizaciones_pdf', cot_id=edit.id) }}"><i class="bi bi-file-earmark-pdf"></i> PDF</a>
     {% endif %}
+    {% if ia and not edit %}
+    <a class="btn btn-outline-secondary" href="{{ url_for('cotizacion_ia') }}">Volver a la IA</a>
+    {% else %}
     <a class="btn btn-outline-secondary" href="{{ url_for('cotizaciones_list') }}">Volver</a>
+    {% endif %}
   </div>
 </div>
+
+{% if ia_aviso %}
+<div class="alert alert-warning">{{ ia_aviso }}</div>
+{% elif ia %}
+<div class="alert alert-info">Cotización armada por IA. Revísela antes de guardar.</div>
+{% endif %}
+{% if ia and not edit %}
+<div class="alert alert-secondary d-flex flex-wrap justify-content-between align-items-center gap-2">
+  <div>Esta cotización todavía no está guardada. Si sale, Continuar la devuelve a la conversación con la IA.</div>
+  <a class="btn btn-outline-primary btn-sm" href="{{ url_for('cotizacion_ia') }}">Seguir con la IA</a>
+  <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('cotizaciones_form', descartar=1) }}">Descartar y empezar en blanco</a>
+</div>
+{% endif %}
 
 <div class="panel">
   <form method="post" id="cotForm" novalidate>
@@ -24,16 +41,22 @@
       </div>
       <div class="col-md-2">
         <label class="form-label fw-bold">Versión</label>
-        <input class="form-control" name="version" value="{{ edit.version if edit and edit.version else '1' }}">
+        {% set est = (edit.estado if edit and edit.estado else 'borrador') %}
+        <input class="form-control" name="version" readonly
+               value="{% if not edit or est == 'borrador' %}borrador{% else %}{{ edit.version or '1' }}{% endif %}">
+        <div class="form-text">Muestra la V vigente. Al guardar una cotización que ya no está en borrador, pasa sola a la siguiente.</div>
       </div>
       <div class="col-md-4">
         <label class="form-label fw-bold">Cliente</label>
         <select class="form-select" name="cliente_id" id="cliente_id" required
                 {% if edit and edit.cliente_id %}data-expected-cliente="{{ edit.cliente_id|int }}"{% endif %}>
+          {% if ia and not ia.cliente_id %}
+          <option value="">Seleccione el cliente</option>
+          {% endif %}
           {% for c in clientes %}
           <option value="{{ c.id }}"
             data-nombre="{{ c.razon_social }}"
-            {% if edit and edit.cliente_id|int == c.id|int %}selected{% elif not edit and loop.first %}selected{% endif %}>
+            {% if edit and edit.cliente_id|int == c.id|int %}selected{% elif ia and ia.cliente_id and ia.cliente_id|int == c.id|int %}selected{% elif not edit and not ia and loop.first %}selected{% endif %}>
             {{ c.razon_social }}{% if edit and c.activo|int == 0 %} (inactivo){% endif %}
           </option>
           {% endfor %}
@@ -45,15 +68,15 @@
       </div>
       <div class="col-md-4">
         <label class="form-label fw-bold">Proyecto / obra</label>
-        <input class="form-control" name="proyecto" value="{{ edit.proyecto if edit else '' }}">
+        <input class="form-control" name="proyecto" value="{{ edit.proyecto if edit else (ia.proyecto if ia else '') }}">
       </div>
       <div class="col-md-4">
         <label class="form-label fw-bold">Asunto</label>
-        <input class="form-control" name="asunto" value="{{ edit.asunto if edit else '' }}">
+        <input class="form-control" name="asunto" value="{{ edit.asunto if edit else (ia.asunto if ia else '') }}">
       </div>
       <div class="col-md-2">
         <label class="form-label fw-bold">Validez (días)</label>
-        <input class="form-control" type="number" name="validez" value="{{ edit.validez_dias if edit else validez_def }}">
+        <input class="form-control" type="number" name="validez" value="{{ edit.validez_dias if edit else (ia.validez_dias if ia and ia.validez_dias else validez_def) }}">
       </div>
       <div class="col-md-2">
         <label class="form-label fw-bold">Estado</label>
@@ -65,7 +88,7 @@
       </div>
       <div class="col-md-4">
         <label class="form-label fw-bold">Tipo de venta</label>
-        {% set tv = (edit.tipo_venta if edit and edit.tipo_venta else 'servicio') %}
+        {% set tv = (edit.tipo_venta if edit and edit.tipo_venta else (ia.tipo_venta if ia and ia.tipo_venta else 'servicio')) %}
         <div class="d-flex flex-wrap gap-3 pt-1">
           <div class="form-check">
             <input class="form-check-input js-tipo-venta" type="radio" name="tipo_venta" id="tvServ" value="servicio" {% if tv == 'servicio' %}checked{% endif %}>
@@ -143,8 +166,8 @@
 
     <div class="cot-totals">
       <div class="cot-totals-note">
-        <label class="form-label fw-bold">Notas internas</label>
-        <textarea class="form-control" name="notas" rows="4">{{ edit.notas if edit and edit.notas else '' }}</textarea>
+        <label class="form-label fw-bold">Notas y condiciones</label>
+        <textarea class="form-control" name="notas" rows="8" placeholder="Validez, alcance, garantía y forma de pago. Este texto se imprime en el PDF y se ve en el borrador.">{{ edit.notas if edit and edit.notas else (ia.notas if ia and ia.notas else condiciones_def) }}</textarea>
       </div>
 
       <div class="cot-totals-box">
@@ -158,7 +181,7 @@
           <div class="cot-tot-pct">
             <input class="form-control form-control-sm" type="number" step="0.1" min="0"
                    name="gg_pct" id="gg_pct"
-                   value="{{ edit.gg_pct if edit and edit.gg_pct is not none else gg_def }}">
+                   value="{{ edit.gg_pct if edit and edit.gg_pct is not none else (ia.gg_pct if ia and ia.gg_pct is defined and ia.gg_pct is not none else gg_def) }}">
             <span>%</span>
           </div>
           <strong id="totGg">$0</strong>
@@ -169,7 +192,7 @@
           <div class="cot-tot-pct">
             <input class="form-control form-control-sm" type="number" step="0.1" min="0"
                    name="utilidad_pct" id="utilidad_pct"
-                   value="{{ edit.utilidad_pct if edit and edit.utilidad_pct is not none else util_def }}">
+                   value="{{ edit.utilidad_pct if edit and edit.utilidad_pct is not none else (ia.utilidad_pct if ia and ia.utilidad_pct is defined and ia.utilidad_pct is not none else util_def) }}">
             <span>%</span>
           </div>
           <strong id="totUtil">$0</strong>
@@ -184,7 +207,8 @@
           <label for="iva_pct">IVA</label>
           <div class="cot-tot-pct">
             <input class="form-control form-control-sm" type="number" step="0.1" min="0"
-                   name="iva_pct" id="iva_pct" value="{{ iva_def }}">
+                   name="iva_pct" id="iva_pct"
+                   value="{{ iva_cot if iva_cot is not none else iva_def }}">
             <span>%</span>
           </div>
           <strong id="totIva">$0</strong>
@@ -343,4 +367,35 @@
   recalc();
 })();
 </script>
+{% if ia and not edit %}
+<script>
+(function () {
+  const form = document.getElementById('cotForm');
+  if (!form) return;
+  const url = {{ url_for('cotizacion_ia_guardar_borrador')|tojson }};
+  let timer = null;
+  let enviando = false;
+  let guardandoCotizacion = false;
+  form.addEventListener('submit', function () { guardandoCotizacion = true; });
+  function guardarBorrador() {
+    if (guardandoCotizacion || enviando) return;
+    enviando = true;
+    const datos = new FormData(form);
+    fetch(url, { method: 'POST', body: datos, credentials: 'same-origin', keepalive: true })
+      .catch(function () {})
+      .finally(function () { enviando = false; });
+  }
+  function programar() {
+    clearTimeout(timer);
+    timer = setTimeout(guardarBorrador, 800);
+  }
+  form.addEventListener('input', programar);
+  form.addEventListener('change', programar);
+  window.addEventListener('pagehide', guardarBorrador);
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'hidden') guardarBorrador();
+  });
+})();
+</script>
+{% endif %}
 {% endblock %}

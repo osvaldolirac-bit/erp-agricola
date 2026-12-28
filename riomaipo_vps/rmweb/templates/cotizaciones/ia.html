@@ -1,0 +1,182 @@
+{% extends "base.html" %}
+{% block title %}IA{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>IA</h1>
+    <p>Hable con la IA para armar la cotización. Puede adjuntar hasta 5 documentos para que lea planos, superficies y m2.</p>
+  </div>
+  <a class="btn btn-outline-secondary" href="{{ url_for('cotizaciones_list') }}">Volver</a>
+</div>
+
+{% if borrador_ia %}
+<div class="alert alert-warning d-flex flex-wrap justify-content-between align-items-center gap-2">
+  <div>
+    <strong>La conversación sigue abierta.</strong>
+    {% if borrador_ia.titulo %} {{ borrador_ia.titulo }}.{% endif %}
+    Puede seguir hablando con la IA o revisar la cotización antes de guardarla.
+  </div>
+  <div class="d-flex gap-2">
+    <a class="btn btn-warning fw-bold" href="{{ url_for('cotizaciones_form') }}">Revisar cotización</a>
+    <a class="btn btn-outline-secondary" href="{{ url_for('cotizaciones_form', descartar=1) }}">Descartar</a>
+  </div>
+</div>
+
+<div class="panel">
+  <h2 class="h6 fw-bold mb-3">Conversación</h2>
+  {% if borrador_ia.mensajes %}
+    {% for mensaje in borrador_ia.mensajes %}
+    <div class="mb-3">
+      <div class="fw-bold">{% if mensaje.rol == 'ia' %}IA{% else %}Usted{% endif %}</div>
+      <div>{{ mensaje.texto }}</div>
+      {% if mensaje.documentos %}
+      <div class="form-text">Documentos: {{ mensaje.documentos|join(', ') }}</div>
+      {% endif %}
+    </div>
+    {% endfor %}
+  {% else %}
+    <p class="mb-1">{% if borrador_ia.titulo %}{{ borrador_ia.titulo }}.{% endif %} La cotización quedó armada y todavía no se guarda.</p>
+    {% if borrador_ia.pedido %}
+    <div class="mb-2"><span class="fw-bold">Pedido:</span> {{ borrador_ia.pedido }}</div>
+    {% endif %}
+  {% endif %}
+  {% if borrador_ia.documentos %}
+  <div class="form-text">Documentos de esta conversación: {{ borrador_ia.documentos|join(', ') }}</div>
+  {% endif %}
+  {% if borrador_ia.aviso %}
+  <div class="alert alert-warning mt-3 mb-0">{{ borrador_ia.aviso }}</div>
+  {% endif %}
+</div>
+{% endif %}
+
+<div class="panel">
+  {% if not clave_guardada %}
+  <div class="alert alert-warning">Falta la clave de Gemini. Un administrador la guarda en Administración → API.</div>
+  {% endif %}
+  <form method="post" enctype="multipart/form-data" class="row g-3">
+    <div class="col-md-6">
+      <label class="form-label fw-bold">Cliente</label>
+      <select class="form-select" name="cliente_id">
+        <option value="">La IA lo propone si aparece en el pedido</option>
+        {% for c in clientes %}
+        <option value="{{ c.id }}" {% if borrador_texto and borrador_texto.cliente_elegido and borrador_texto.cliente_elegido|int == c.id|int %}selected{% elif borrador_ia and borrador_ia.cliente_id and borrador_ia.cliente_id|int == c.id|int %}selected{% endif %}>{{ c.razon_social }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="col-md-6">
+      <label class="form-label fw-bold">Tipo de venta</label>
+      {% set tipo_actual = (borrador_texto.tipo_pedido or borrador_texto.tipo_venta) if borrador_texto else '' %}
+      <select class="form-select" name="tipo_venta">
+        <option value="">Según el pedido</option>
+        <option value="servicio" {% if tipo_actual == 'servicio' %}selected{% endif %}>Servicio</option>
+        <option value="producto" {% if tipo_actual == 'producto' %}selected{% endif %}>Producto</option>
+        <option value="arriendo" {% if tipo_actual == 'arriendo' %}selected{% endif %}>Arriendo</option>
+      </select>
+    </div>
+    <div class="col-12">
+      <label class="form-label fw-bold">{% if borrador_ia %}Seguir hablando con la IA{% else %}Pedido{% endif %}</label>
+      <textarea class="form-control" name="pedido" id="pedidoIa" rows="8" placeholder="{% if borrador_ia %}Escriba la corrección: cantidades, superficies, ítems o condiciones.{% else %}Escriba o pegue el pedido: qué hay que cotizar, cantidades, obra y condiciones.{% endif %}">{{ texto_ia }}</textarea>
+    </div>
+    <div class="col-12">
+      <label class="form-label fw-bold">Documentos</label>
+      <div class="form-text mb-2">Un archivo por casillero. Hasta 5 planos, PDF o fotos. La IA los revisa para sacar superficies, m2 y cantidades. Máximo 8 MB cada uno y 24 MB en total.</div>
+      {% set docs_previos = borrador_ia.documentos if borrador_ia and borrador_ia.documentos else [] %}
+      {% for n in range(1, 6) %}
+      <div class="mb-2">
+        <label class="form-label mb-1" for="archivoIa{{ n }}">Documento {{ n }}</label>
+        {% if n <= docs_previos|length %}
+        <input class="form-control" type="text" id="archivoIa{{ n }}" value="{{ docs_previos[n-1] }}" readonly>
+        <div class="form-text">Ya enviado. Se mantiene en esta conversación.</div>
+        {% else %}
+        <input class="form-control js-archivo-ia" type="file" name="archivos" id="archivoIa{{ n }}" accept=".pdf,.jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp,application/pdf">
+        {% endif %}
+      </div>
+      {% endfor %}
+      <div class="form-text text-danger d-none" id="archivosIaAviso"></div>
+    </div>
+    <div class="col-12 d-flex gap-2">
+      <button class="btn btn-primary fw-bold" type="submit" {% if not clave_guardada %}disabled{% endif %}>{% if borrador_ia %}Actualizar cotización{% else %}Armar cotización{% endif %}</button>
+      {% if borrador_ia %}
+      <a class="btn btn-outline-primary" href="{{ url_for('cotizaciones_form') }}">Revisar cotización</a>
+      {% else %}
+      <a class="btn btn-outline-secondary" href="{{ url_for('cotizaciones_form', nueva=1) }}">Nueva sin IA</a>
+      {% endif %}
+    </div>
+  </form>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  const inputs = Array.from(document.querySelectorAll('.js-archivo-ia'));
+  const aviso = document.getElementById('archivosIaAviso');
+  const form = document.querySelector('form[enctype="multipart/form-data"]');
+  if (!inputs.length || !form || !aviso) return;
+  const yaEnviados = {{ (borrador_ia.documentos|length) if borrador_ia and borrador_ia.documentos else 0 }};
+  function revisar() {
+    let n = yaEnviados;
+    let total = 0;
+    for (const input of inputs) {
+      const archivo = input.files && input.files[0];
+      if (!archivo) continue;
+      n += 1;
+      total += archivo.size || 0;
+      if (archivo.size > 8 * 1024 * 1024) {
+        aviso.textContent = archivo.name + ' pesa más de 8 MB.';
+        aviso.classList.remove('d-none');
+        return false;
+      }
+    }
+    if (n > 5) {
+      aviso.textContent = 'Puede subir hasta 5 documentos.';
+      aviso.classList.remove('d-none');
+      return false;
+    }
+    if (total > 24 * 1024 * 1024) {
+      aviso.textContent = 'Los documentos juntos pesan más de 24 MB.';
+      aviso.classList.remove('d-none');
+      return false;
+    }
+    aviso.textContent = '';
+    aviso.classList.add('d-none');
+    return true;
+  }
+  inputs.forEach(function (input) { input.addEventListener('change', revisar); });
+  form.addEventListener('submit', function (ev) {
+    if (!revisar()) ev.preventDefault();
+  });
+})();
+(function () {
+  const form = document.querySelector('form[enctype="multipart/form-data"]');
+  const pedido = document.getElementById('pedidoIa');
+  if (!form || !pedido) return;
+  const url = {{ url_for('cotizacion_ia_guardar_texto')|tojson }};
+  let timer = null;
+  let enviando = false;
+  let armando = false;
+  form.addEventListener('submit', function () { armando = true; });
+  function guardarTexto() {
+    if (armando || enviando) return;
+    enviando = true;
+    const datos = new FormData();
+    datos.set('pedido', pedido.value);
+    datos.set('cliente_id', (form.querySelector('[name="cliente_id"]') || {}).value || '');
+    datos.set('tipo_venta', (form.querySelector('[name="tipo_venta"]') || {}).value || '');
+    fetch(url, { method: 'POST', body: datos, credentials: 'same-origin', keepalive: true })
+      .catch(function () {})
+      .finally(function () { enviando = false; });
+  }
+  function programar() {
+    clearTimeout(timer);
+    timer = setTimeout(guardarTexto, 400);
+  }
+  pedido.addEventListener('input', programar);
+  form.addEventListener('change', programar);
+  window.addEventListener('pagehide', guardarTexto);
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'hidden') guardarTexto();
+  });
+})();
+</script>
+{% endblock %}

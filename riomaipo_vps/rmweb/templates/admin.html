@@ -264,11 +264,11 @@
 {% if tab == 'api' and is_admin %}
 <div class="panel">
   <h5 class="fw-bold mb-3">API</h5>
-  <p class="text-muted">Clave de Gemini para leer boletas y facturas en Compra Link. Después de guardarla no se vuelve a mostrar completa.</p>
+  <p class="text-muted">Clave de Gemini para Compra Link y para armar cotizaciones en IA. Después de guardarla no se vuelve a mostrar completa.</p>
   {% if api_gemini_guardada %}
   <div class="alert alert-success">Clave guardada{% if api_gemini_final %} · termina en {{ api_gemini_final }}{% endif %}</div>
   {% else %}
-  <div class="alert alert-warning">Todavía no hay una clave guardada. Compra Link no puede leer documentos.</div>
+  <div class="alert alert-warning">Todavía no hay una clave guardada. Compra Link no puede leer documentos e IA no puede armar cotizaciones.</div>
   {% endif %}
   <form method="post" action="{{ url_for('compra_link_clave') }}" class="row g-3" style="max-width:640px" autocomplete="off">
     <div class="col-md-8">
