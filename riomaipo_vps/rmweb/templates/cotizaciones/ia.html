@@ -4,7 +4,7 @@
 <div class="page-head">
   <div>
     <h1>IA</h1>
-    <p>Arma una cotización con el mismo diseño. Puede adjuntar hasta 5 documentos para que la IA lea planos, superficies y m2.</p>
+    <p>Hable con la IA para armar la cotización. Puede adjuntar hasta 5 documentos para que lea planos, superficies y m2.</p>
   </div>
   <a class="btn btn-outline-secondary" href="{{ url_for('cotizaciones_list') }}">Volver</a>
 </div>
@@ -12,14 +12,40 @@
 {% if borrador_ia %}
 <div class="alert alert-warning d-flex flex-wrap justify-content-between align-items-center gap-2">
   <div>
-    <strong>La cotización armada sigue sin guardarse.</strong>
+    <strong>La conversación sigue abierta.</strong>
     {% if borrador_ia.titulo %} {{ borrador_ia.titulo }}.{% endif %}
-    Volver atrás no la borra: puede continuarla desde aquí.
+    Puede seguir hablando con la IA o revisar la cotización antes de guardarla.
   </div>
   <div class="d-flex gap-2">
-    <a class="btn btn-warning fw-bold" href="{{ url_for('cotizaciones_form') }}">Continuar cotización</a>
+    <a class="btn btn-warning fw-bold" href="{{ url_for('cotizaciones_form') }}">Revisar cotización</a>
     <a class="btn btn-outline-secondary" href="{{ url_for('cotizaciones_form', descartar=1) }}">Descartar</a>
   </div>
+</div>
+
+<div class="panel">
+  <h2 class="h6 fw-bold mb-3">Conversación</h2>
+  {% if borrador_ia.mensajes %}
+    {% for mensaje in borrador_ia.mensajes %}
+    <div class="mb-3">
+      <div class="fw-bold">{% if mensaje.rol == 'ia' %}IA{% else %}Usted{% endif %}</div>
+      <div>{{ mensaje.texto }}</div>
+      {% if mensaje.documentos %}
+      <div class="form-text">Documentos: {{ mensaje.documentos|join(', ') }}</div>
+      {% endif %}
+    </div>
+    {% endfor %}
+  {% else %}
+    <p class="mb-1">{% if borrador_ia.titulo %}{{ borrador_ia.titulo }}.{% endif %} La cotización quedó armada y todavía no se guarda.</p>
+    {% if borrador_ia.pedido %}
+    <div class="mb-2"><span class="fw-bold">Pedido:</span> {{ borrador_ia.pedido }}</div>
+    {% endif %}
+  {% endif %}
+  {% if borrador_ia.documentos %}
+  <div class="form-text">Documentos de esta conversación: {{ borrador_ia.documentos|join(', ') }}</div>
+  {% endif %}
+  {% if borrador_ia.aviso %}
+  <div class="alert alert-warning mt-3 mb-0">{{ borrador_ia.aviso }}</div>
+  {% endif %}
 </div>
 {% endif %}
 
@@ -33,32 +59,37 @@
       <select class="form-select" name="cliente_id">
         <option value="">La IA lo propone si aparece en el pedido</option>
         {% for c in clientes %}
-        <option value="{{ c.id }}">{{ c.razon_social }}</option>
+        <option value="{{ c.id }}" {% if borrador_ia and borrador_ia.cliente_elegido and borrador_ia.cliente_elegido|int == c.id|int %}selected{% elif borrador_ia and borrador_ia.cliente_id and borrador_ia.cliente_id|int == c.id|int %}selected{% endif %}>{{ c.razon_social }}</option>
         {% endfor %}
       </select>
     </div>
     <div class="col-md-6">
       <label class="form-label fw-bold">Tipo de venta</label>
+      {% set tipo_actual = (borrador_ia.tipo_pedido or borrador_ia.tipo_venta) if borrador_ia else '' %}
       <select class="form-select" name="tipo_venta">
         <option value="">Según el pedido</option>
-        <option value="servicio">Servicio</option>
-        <option value="producto">Producto</option>
-        <option value="arriendo">Arriendo</option>
+        <option value="servicio" {% if tipo_actual == 'servicio' %}selected{% endif %}>Servicio</option>
+        <option value="producto" {% if tipo_actual == 'producto' %}selected{% endif %}>Producto</option>
+        <option value="arriendo" {% if tipo_actual == 'arriendo' %}selected{% endif %}>Arriendo</option>
       </select>
     </div>
     <div class="col-12">
-      <label class="form-label fw-bold">Pedido</label>
-      <textarea class="form-control" name="pedido" rows="8" placeholder="Escriba o pegue el pedido: qué hay que cotizar, cantidades, obra y condiciones."></textarea>
+      <label class="form-label fw-bold">{% if borrador_ia %}Seguir hablando con la IA{% else %}Pedido{% endif %}</label>
+      <textarea class="form-control" name="pedido" rows="8" placeholder="{% if borrador_ia %}Escriba la corrección: cantidades, superficies, ítems o condiciones.{% else %}Escriba o pegue el pedido: qué hay que cotizar, cantidades, obra y condiciones.{% endif %}"></textarea>
     </div>
     <div class="col-md-8">
       <label class="form-label fw-bold">Documentos</label>
       <input class="form-control" type="file" name="archivos" id="archivosIa" accept=".pdf,.jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp,application/pdf" multiple>
-      <div class="form-text">Hasta 5 planos, PDF o fotos. La IA los revisa para sacar superficies, m2 y cantidades. Máximo 8 MB cada uno y 24 MB en total.</div>
+      <div class="form-text">{% if borrador_ia and borrador_ia.documentos %}Los documentos ya enviados se mantienen. Puede agregar otros, hasta 5 en total.{% else %}Hasta 5 planos, PDF o fotos. La IA los revisa para sacar superficies, m2 y cantidades.{% endif %} Máximo 8 MB cada uno y 24 MB en total.</div>
       <div class="form-text text-danger d-none" id="archivosIaAviso"></div>
     </div>
     <div class="col-12 d-flex gap-2">
-      <button class="btn btn-primary fw-bold" type="submit" {% if not clave_guardada %}disabled{% endif %}>Armar cotización</button>
+      <button class="btn btn-primary fw-bold" type="submit" {% if not clave_guardada %}disabled{% endif %}>{% if borrador_ia %}Actualizar cotización{% else %}Armar cotización{% endif %}</button>
+      {% if borrador_ia %}
+      <a class="btn btn-outline-primary" href="{{ url_for('cotizaciones_form') }}">Revisar cotización</a>
+      {% else %}
       <a class="btn btn-outline-secondary" href="{{ url_for('cotizaciones_form', nueva=1) }}">Nueva sin IA</a>
+      {% endif %}
     </div>
   </form>
 </div>
@@ -71,8 +102,9 @@
   const aviso = document.getElementById('archivosIaAviso');
   const form = input && input.form;
   if (!input || !form || !aviso) return;
+  const yaEnviados = {{ (borrador_ia.documentos|length) if borrador_ia and borrador_ia.documentos else 0 }};
   function revisar() {
-    const n = input.files ? input.files.length : 0;
+    const n = (input.files ? input.files.length : 0) + yaEnviados;
     if (n > 5) {
       aviso.textContent = 'Puede subir hasta 5 documentos.';
       aviso.classList.remove('d-none');
