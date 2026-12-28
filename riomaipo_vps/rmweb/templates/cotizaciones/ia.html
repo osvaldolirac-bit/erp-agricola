@@ -77,10 +77,21 @@
       <label class="form-label fw-bold">{% if borrador_ia %}Seguir hablando con la IA{% else %}Pedido{% endif %}</label>
       <textarea class="form-control" name="pedido" id="pedidoIa" rows="8" placeholder="{% if borrador_ia %}Escriba la corrección: cantidades, superficies, ítems o condiciones.{% else %}Escriba o pegue el pedido: qué hay que cotizar, cantidades, obra y condiciones.{% endif %}">{{ texto_ia }}</textarea>
     </div>
-    <div class="col-md-8">
+    <div class="col-12">
       <label class="form-label fw-bold">Documentos</label>
-      <input class="form-control" type="file" name="archivos" id="archivosIa" accept=".pdf,.jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp,application/pdf" multiple>
-      <div class="form-text">{% if borrador_ia and borrador_ia.documentos %}Los documentos ya enviados se mantienen. Puede agregar otros, hasta 5 en total.{% else %}Hasta 5 planos, PDF o fotos. La IA los revisa para sacar superficies, m2 y cantidades.{% endif %} Máximo 8 MB cada uno y 24 MB en total.</div>
+      <div class="form-text mb-2">Un archivo por casillero. Hasta 5 planos, PDF o fotos. La IA los revisa para sacar superficies, m2 y cantidades. Máximo 8 MB cada uno y 24 MB en total.</div>
+      {% set docs_previos = borrador_ia.documentos if borrador_ia and borrador_ia.documentos else [] %}
+      {% for n in range(1, 6) %}
+      <div class="mb-2">
+        <label class="form-label mb-1" for="archivoIa{{ n }}">Documento {{ n }}</label>
+        {% if n <= docs_previos|length %}
+        <input class="form-control" type="text" id="archivoIa{{ n }}" value="{{ docs_previos[n-1] }}" readonly>
+        <div class="form-text">Ya enviado. Se mantiene en esta conversación.</div>
+        {% else %}
+        <input class="form-control js-archivo-ia" type="file" name="archivos" id="archivoIa{{ n }}" accept=".pdf,.jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp,application/pdf">
+        {% endif %}
+      </div>
+      {% endfor %}
       <div class="form-text text-danger d-none" id="archivosIaAviso"></div>
     </div>
     <div class="col-12 d-flex gap-2">
@@ -98,15 +109,32 @@
 {% block scripts %}
 <script>
 (function () {
-  const input = document.getElementById('archivosIa');
+  const inputs = Array.from(document.querySelectorAll('.js-archivo-ia'));
   const aviso = document.getElementById('archivosIaAviso');
-  const form = input && input.form;
-  if (!input || !form || !aviso) return;
+  const form = document.querySelector('form[enctype="multipart/form-data"]');
+  if (!inputs.length || !form || !aviso) return;
   const yaEnviados = {{ (borrador_ia.documentos|length) if borrador_ia and borrador_ia.documentos else 0 }};
   function revisar() {
-    const n = (input.files ? input.files.length : 0) + yaEnviados;
+    let n = yaEnviados;
+    let total = 0;
+    for (const input of inputs) {
+      const archivo = input.files && input.files[0];
+      if (!archivo) continue;
+      n += 1;
+      total += archivo.size || 0;
+      if (archivo.size > 8 * 1024 * 1024) {
+        aviso.textContent = archivo.name + ' pesa más de 8 MB.';
+        aviso.classList.remove('d-none');
+        return false;
+      }
+    }
     if (n > 5) {
       aviso.textContent = 'Puede subir hasta 5 documentos.';
+      aviso.classList.remove('d-none');
+      return false;
+    }
+    if (total > 24 * 1024 * 1024) {
+      aviso.textContent = 'Los documentos juntos pesan más de 24 MB.';
       aviso.classList.remove('d-none');
       return false;
     }
@@ -114,7 +142,7 @@
     aviso.classList.add('d-none');
     return true;
   }
-  input.addEventListener('change', revisar);
+  inputs.forEach(function (input) { input.addEventListener('change', revisar); });
   form.addEventListener('submit', function (ev) {
     if (!revisar()) ev.preventDefault();
   });
