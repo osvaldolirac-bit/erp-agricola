@@ -780,10 +780,14 @@ def _siguiente_codigo(conn) -> str:
     return f"COM-{n + 1:04d}"
 
 
-def _payload_formulario() -> list[list[str]]:
+def _payload_formulario(tipo: str | None = None) -> list[list[str]]:
+    """Guarda el formulario. En insumos y petróleo no arrastra el tipo de gasto oculto."""
     pares = []
+    omitir_gasto = tipo in {"insumos", "petroleo"}
     for clave in request.form:
         if clave == "action":
+            continue
+        if omitir_gasto and (clave in {"tipo_gasto", "imputacion"} or clave.startswith("cc_")):
             continue
         for valor in request.form.getlist(clave):
             pares.append([clave, valor])
@@ -1152,7 +1156,7 @@ def registrar_pendiente(demo, conn) -> dict:
     except ValueError:
         litros = 0.0
     resumen = _resumen_formulario(demo, tipo)
-    payload = json.dumps(_payload_formulario(), ensure_ascii=False)
+    payload = json.dumps(_payload_formulario(tipo), ensure_ascii=False)
     migrar_tabla(conn)
     conn.execute("BEGIN IMMEDIATE")
     codigo = _siguiente_codigo(conn)
@@ -1309,7 +1313,15 @@ def imputar_formulario(demo, conn, payload: list) -> dict:
 
     from demo_web.services.native import compras as compras_mod
 
-    data = MultiDict([(str(k), str(v)) for k, v in payload])
+    pares = [(str(k), str(v)) for k, v in payload]
+    tipo_payload = ""
+    for clave, valor in pares:
+        if clave == "tipo_compra":
+            tipo_payload = valor.strip()
+    if tipo_payload == "insumos":
+        pares = [(k, v) for k, v in pares if k != "tipo_gasto"]
+        pares.append(("tipo_gasto", "Agroquímicos"))
+    data = MultiDict(pares)
     previa = {clave: session.get(clave) for clave in list(session.keys())}
     with current_app.test_request_context("/", method="POST", data=data):
         for clave, valor in previa.items():

@@ -154,23 +154,24 @@
           <input type="number" name="monto" id="lectorMonto" class="form-control" min="0" step="any" value="{{ lectura.total if lectura.total is not none else (monto_sugerido or '') }}" required>
         </div>
 
-        <div id="lectorGastos" class="mt-3{% if lectura.tipo_compra != 'gastos' %} d-none{% endif %}">
+        {% set gastos_apagado = lectura.tipo_compra != 'gastos' %}
+        <div id="lectorGastos" class="mt-3{% if gastos_apagado %} d-none{% endif %}">
           <label class="form-label">Tipo de gasto</label>
-          <select name="tipo_gasto" class="form-select">
+          <select name="tipo_gasto" class="form-select"{% if gastos_apagado %} disabled{% endif %}>
             {% for t in tipos_gasto %}<option value="{{ t }}">{{ t }}</option>{% endfor %}
           </select>
           <div class="form-check mt-2">
-            <input class="form-check-input" type="radio" name="imputacion" id="lectorImpBruto" value="bruto">
+            <input class="form-check-input" type="radio" name="imputacion" id="lectorImpBruto" value="bruto"{% if gastos_apagado %} disabled{% endif %}>
             <label class="form-check-label" for="lectorImpBruto">Imputa bruto</label>
           </div>
           <div class="form-check">
-            <input class="form-check-input" type="radio" name="imputacion" id="lectorImpNeto" value="neto">
+            <input class="form-check-input" type="radio" name="imputacion" id="lectorImpNeto" value="neto"{% if gastos_apagado %} disabled{% endif %}>
             <label class="form-check-label" for="lectorImpNeto">Imputa neto</label>
           </div>
           <label class="form-label mt-2">Centros de costo</label>
           {% for cc in centros_costo %}
           <div class="form-check">
-            <input class="form-check-input" type="checkbox" name="cc_{{ cc }}" value="1" id="lector_cc_{{ loop.index }}">
+            <input class="form-check-input" type="checkbox" name="cc_{{ cc }}" value="1" id="lector_cc_{{ loop.index }}"{% if gastos_apagado %} disabled{% endif %}>
             <label class="form-check-label" for="lector_cc_{{ loop.index }}">{{ cc }}</label>
           </div>
           {% endfor %}
