@@ -1,6 +1,7 @@
 """Arma una cotización Comercial con Gemini.
 
-El pedido puede venir en texto, en una foto o en un PDF. La propuesta
+El pedido puede venir en texto y hasta en 5 documentos: planos, PDF o fotos.
+La IA los revisa para sacar superficies, m2 y cantidades. La propuesta
 queda en el formulario de Nueva cotización para revisarla y guardarla.
 No aprueba, no crea cuenta por cobrar y no mueve bodega.
 La clave es la misma de Administración → API.
@@ -23,13 +24,23 @@ from rmweb.compra_link import clave_gemini
 SESION_BORRADOR = "cotizacion_ia_borrador"
 MODELOS = ("gemini-3.5-flash-lite", "gemini-flash-latest")
 MAX_ARCHIVO = 8 * 1024 * 1024
+MAX_ARCHIVOS = 5
+MAX_TOTAL_ARCHIVOS = 24 * 1024 * 1024
 MAX_TEXTO = 12000
 TIPOS_VENTA = ("servicio", "producto", "arriendo")
+MODELOS_CON_DOCUMENTOS = ("gemini-flash-latest", "gemini-3.5-flash-lite")
 
 PROMPT = """Armas una cotización para un ERP comercial chileno.
 Responde solo con un JSON, sin texto alrededor.
 
-Usa el pedido escrito y, si viene, la foto o el PDF.
+Usa el pedido escrito y todos los documentos adjuntos: planos, croquis, PDF, fotos o especificaciones.
+Revisa cada documento antes de armar los ítems.
+Si hay un plano o una lámina con cotas, lee las medidas y calcula las superficies en m2 y los metros lineales.
+No cotices una partida de superficie como global con cantidad 1 si el plano permite obtener los m2.
+En cada ítem, cantidad es la superficie o la cantidad a cotizar y unidad es m2, ml, m3, un u otra unidad real.
+En obs deja la cuenta: recinto, cotas usadas y resultado. Ejemplo: Living 4,20 x 5,10 = 21,42 m2.
+Si una medida no está escrita y no se puede leer en el plano, no la inventes: deja cantidad en null y explícalo en dudas.
+Si el plano y el pedido no coinciden, usa el plano para las cantidades y anota la diferencia en dudas.
 No inventes precios. Si el pedido o el documento no trae un precio, deja precio_unitario en null.
 Si un dato no está, déjalo vacío o null.
 Los montos van en pesos chilenos, sin puntos de miles y sin signo $.
@@ -55,6 +66,13 @@ JSON:
       "precio_unitario": null
     }
   ],
+  "superficies": [
+    {
+      "recinto": "",
+      "m2": null,
+      "detalle": ""
+    }
+  ],
   "notas": "",
   "dudas": ""
 }
@@ -63,8 +81,9 @@ titulo es el nombre corto para la barra del PDF.
 proyecto es la obra o el lugar.
 asunto resume el pedido en una línea.
 cliente es el nombre del cliente si aparece. Si no aparece, déjalo vacío.
+superficies resume cada recinto o paño leído en los documentos, con sus m2. Si no hay planos ni medidas, deja la lista vacía.
 notas son las condiciones comerciales del pedido: validez, alcance, garantía y forma de pago. Si el pedido no trae condiciones, deja notas vacío.
-dudas anota lo que no quedó claro. Si todo está claro, déjalo vacío.
+dudas anota lo que no quedó claro, incluidas las medidas que no se pudieron leer. Si todo está claro, déjalo vacío.
 """
 
 # Tests replace this. Production leaves it as None.
@@ -112,29 +131,35 @@ def _mime_archivo(blob: bytes, nombre: str, mime: str) -> str:
         return "application/pdf"
     if blob.startswith(b"\x89PNG") or mime == "image/png" or nombre.endswith(".png"):
         return "image/png"
-    if mime == "image/webp" or nombre.endswith(".webp"):
+    if (blob.startswith(b"RIFF") and blob[8:12] == b"WEBP") or mime == "image/webp" or nombre.endswith(".webp"):
         return "image/webp"
-    return "image/jpeg"
+    if blob.startswith(b"\xff\xd8") or mime in {"image/jpeg", "image/jpg"} or nombre.endswith((".jpg", ".jpeg")):
+        return "image/jpeg"
+    return ""
 
 
-def _llamar_gemini(clave: str, pedido: str, mime: str = "", blob: bytes = b"") -> dict:
+def _llamar_gemini(clave: str, pedido: str, archivos: list[tuple[str, str, bytes]] | None = None) -> dict:
+    archivos = archivos or []
     if GEMINI_READER is not None:
-        return GEMINI_READER(clave, pedido, mime, blob)
+        return GEMINI_READER(clave, pedido, archivos)
     partes = [{"text": PROMPT}]
     if pedido:
         partes.append({"text": "Pedido:\n" + pedido})
-    if blob:
+    for indice, (nombre, mime, blob) in enumerate(archivos, 1):
+        partes.append({"text": f"Documento {indice}: {nombre or 'sin nombre'}"})
         partes.append(
             {
                 "inline_data": {
-                    "mime_type": mime or "image/jpeg",
+                    "mime_type": mime or "application/pdf",
                     "data": base64.b64encode(blob).decode("ascii"),
                 }
             }
         )
     cuerpo = json.dumps({"contents": [{"parts": partes}]}).encode("utf-8")
     ultimo = "Gemini no respondió."
-    for modelo in MODELOS:
+    modelos = MODELOS_CON_DOCUMENTOS if archivos else MODELOS
+    espera = 90 if archivos else 45
+    for modelo in modelos:
         url = (
             "https://generativelanguage.googleapis.com/v1beta/models/"
             f"{modelo}:generateContent?key={urllib.parse.quote(clave)}"
@@ -146,7 +171,7 @@ def _llamar_gemini(clave: str, pedido: str, mime: str = "", blob: bytes = b"") -
             method="POST",
         )
         try:
-            with urllib.request.urlopen(req, timeout=45) as resp:
+            with urllib.request.urlopen(req, timeout=espera) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
             if exc.code == 404:
@@ -156,7 +181,7 @@ def _llamar_gemini(clave: str, pedido: str, mime: str = "", blob: bytes = b"") -
             continue
         except Exception:
             ultimo = "No se pudo conectar con Gemini."
-            continue
+            break
         partes_resp = (
             (((data.get("candidates") or [{}])[0].get("content") or {}).get("parts"))
             or []
@@ -167,6 +192,33 @@ def _llamar_gemini(clave: str, pedido: str, mime: str = "", blob: bytes = b"") -
             continue
         return _json_desde_texto(texto)
     raise RuntimeError(ultimo)
+
+
+def _archivos_del_pedido() -> tuple[list[tuple[str, str, bytes]], str]:
+    recibidos = []
+    for campo in ("archivos", "archivo"):
+        for archivo in request.files.getlist(campo):
+            if archivo and archivo.filename:
+                recibidos.append(archivo)
+    if len(recibidos) > MAX_ARCHIVOS:
+        return [], f"Puede subir hasta {MAX_ARCHIVOS} documentos."
+    leidos = []
+    total = 0
+    for archivo in recibidos:
+        blob = archivo.read()
+        nombre = archivo.filename or "documento"
+        if not blob:
+            return [], f"El archivo {nombre} llegó vacío."
+        if len(blob) > MAX_ARCHIVO:
+            return [], f"{nombre} pesa más de 8 MB."
+        total += len(blob)
+        if total > MAX_TOTAL_ARCHIVOS:
+            return [], "Los documentos juntos pesan más de 24 MB."
+        mime = _mime_archivo(blob, nombre, archivo.mimetype or "")
+        if not mime:
+            return [], f"{nombre} no se puede revisar. Use PDF, JPG, PNG o WEBP."
+        leidos.append((nombre, mime, blob))
+    return leidos, ""
 
 
 def _catalogo(db) -> list[dict]:
@@ -241,7 +293,8 @@ def normalizar_propuesta(data: dict, catalogo: list[dict], condiciones_def: str)
             continue
         producto = _buscar_producto(catalogo, desc, tipo)
         cantidad = _num(raw.get("cantidad"))
-        if cantidad is None or cantidad <= 0:
+        cantidad_faltante = cantidad is None or cantidad <= 0
+        if cantidad_faltante:
             cantidad = 1.0
         precio = _num(raw.get("precio_unitario"))
         obs = str(raw.get("obs") or "").strip()
@@ -259,6 +312,8 @@ def normalizar_propuesta(data: dict, catalogo: list[dict], condiciones_def: str)
             unidad = "un"
         if precio is None or precio < 0:
             precio = 0.0
+        if cantidad_faltante and "Revisar cantidad" not in obs:
+            obs = (obs + " · " if obs else "") + "Revisar cantidad"
         if precio == 0:
             sin_precio += 1
             if "Revisar precio" not in obs:
@@ -281,6 +336,23 @@ def normalizar_propuesta(data: dict, catalogo: list[dict], condiciones_def: str)
     validez = _num(data.get("validez_dias"))
     dudas = str(data.get("dudas") or "").strip()
     avisos = []
+    superficies = []
+    for raw in data.get("superficies") or []:
+        if not isinstance(raw, dict):
+            continue
+        recinto = str(raw.get("recinto") or "").strip()
+        m2 = _num(raw.get("m2"))
+        detalle = str(raw.get("detalle") or "").strip()
+        if not recinto and m2 is None:
+            continue
+        texto = recinto or "Superficie"
+        if m2 is not None:
+            texto += f": {m2:.2f} m2".replace(".", ",")
+        if detalle:
+            texto += f" ({detalle})"
+        superficies.append(texto)
+    if superficies:
+        avisos.append("Superficies leídas: " + "; ".join(superficies) + ".")
     if dudas:
         avisos.append(dudas)
     if sin_precio:
@@ -325,18 +397,11 @@ def armar_desde_pedido(db) -> dict:
     pedido = (request.form.get("pedido") or "").strip()
     if len(pedido) > MAX_TEXTO:
         return {"ok": False, "msg": "El pedido es demasiado largo. Déjelo más corto."}
-    archivo = request.files.get("archivo")
-    blob = b""
-    mime = ""
-    if archivo and archivo.filename:
-        blob = archivo.read()
-        if not blob:
-            return {"ok": False, "msg": "El archivo llegó vacío."}
-        if len(blob) > MAX_ARCHIVO:
-            return {"ok": False, "msg": "El archivo pesa más de 8 MB."}
-        mime = _mime_archivo(blob, archivo.filename or "", archivo.mimetype or "")
-    if not pedido and not blob:
-        return {"ok": False, "msg": "Escriba el pedido o adjunte una foto o un PDF."}
+    archivos, error_archivos = _archivos_del_pedido()
+    if error_archivos:
+        return {"ok": False, "msg": error_archivos}
+    if not pedido and not archivos:
+        return {"ok": False, "msg": "Escriba el pedido o adjunte hasta 5 documentos."}
     try:
         cliente_elegido = int(request.form.get("cliente_id") or 0) or None
     except (TypeError, ValueError):
@@ -352,7 +417,7 @@ def armar_desde_pedido(db) -> dict:
     else:
         pedido_modelo = pedido
     try:
-        crudo = _llamar_gemini(clave, pedido_modelo, mime, blob)
+        crudo = _llamar_gemini(clave, pedido_modelo, archivos)
     except Exception as exc:
         return {"ok": False, "msg": str(exc) or "No se pudo armar la cotización."}
     if tipo_pedido in TIPOS_VENTA:

@@ -4,7 +4,7 @@
 <div class="page-head">
   <div>
     <h1>IA</h1>
-    <p>Arma una cotización con el mismo diseño: cliente, tipo de venta, ítems, notas y condiciones.</p>
+    <p>Arma una cotización con el mismo diseño. Puede adjuntar hasta 5 documentos para que la IA lea planos, superficies y m2.</p>
   </div>
   <a class="btn btn-outline-secondary" href="{{ url_for('cotizaciones_list') }}">Volver</a>
 </div>
@@ -51,9 +51,10 @@
       <textarea class="form-control" name="pedido" rows="8" placeholder="Escriba o pegue el pedido: qué hay que cotizar, cantidades, obra y condiciones."></textarea>
     </div>
     <div class="col-md-8">
-      <label class="form-label fw-bold">Foto o PDF</label>
-      <input class="form-control" type="file" name="archivo" accept="image/*,.pdf,application/pdf">
-      <div class="form-text">Puede usar el texto, el archivo, o ambos. Máximo 8 MB.</div>
+      <label class="form-label fw-bold">Documentos</label>
+      <input class="form-control" type="file" name="archivos" id="archivosIa" accept=".pdf,.jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp,application/pdf" multiple>
+      <div class="form-text">Hasta 5 planos, PDF o fotos. La IA los revisa para sacar superficies, m2 y cantidades. Máximo 8 MB cada uno y 24 MB en total.</div>
+      <div class="form-text text-danger d-none" id="archivosIaAviso"></div>
     </div>
     <div class="col-12 d-flex gap-2">
       <button class="btn btn-primary fw-bold" type="submit" {% if not clave_guardada %}disabled{% endif %}>Armar cotización</button>
@@ -61,4 +62,30 @@
     </div>
   </form>
 </div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  const input = document.getElementById('archivosIa');
+  const aviso = document.getElementById('archivosIaAviso');
+  const form = input && input.form;
+  if (!input || !form || !aviso) return;
+  function revisar() {
+    const n = input.files ? input.files.length : 0;
+    if (n > 5) {
+      aviso.textContent = 'Puede subir hasta 5 documentos.';
+      aviso.classList.remove('d-none');
+      return false;
+    }
+    aviso.textContent = '';
+    aviso.classList.add('d-none');
+    return true;
+  }
+  input.addEventListener('change', revisar);
+  form.addEventListener('submit', function (ev) {
+    if (!revisar()) ev.preventDefault();
+  });
+})();
+</script>
 {% endblock %}
