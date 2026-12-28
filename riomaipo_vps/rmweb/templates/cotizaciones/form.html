@@ -10,7 +10,11 @@
     {% if edit %}
     <a class="btn btn-info text-white" href="{{ url_for('cotizaciones_pdf', cot_id=edit.id) }}"><i class="bi bi-file-earmark-pdf"></i> PDF</a>
     {% endif %}
+    {% if ia and not edit %}
+    <a class="btn btn-outline-secondary" href="{{ url_for('cotizacion_ia') }}">Volver a la IA</a>
+    {% else %}
     <a class="btn btn-outline-secondary" href="{{ url_for('cotizaciones_list') }}">Volver</a>
+    {% endif %}
   </div>
 </div>
 
@@ -21,7 +25,8 @@
 {% endif %}
 {% if ia and not edit %}
 <div class="alert alert-secondary d-flex flex-wrap justify-content-between align-items-center gap-2">
-  <div>Esta cotización todavía no está guardada. Si sale o vuelve atrás, puede retomarla desde IA o desde Cotizaciones.</div>
+  <div>Esta cotización todavía no está guardada. Si sale, Continuar la devuelve a la conversación con la IA.</div>
+  <a class="btn btn-outline-primary btn-sm" href="{{ url_for('cotizacion_ia') }}">Seguir con la IA</a>
   <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('cotizaciones_form', descartar=1) }}">Descartar y empezar en blanco</a>
 </div>
 {% endif %}

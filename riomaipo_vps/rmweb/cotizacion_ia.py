@@ -397,25 +397,70 @@ def armar_desde_pedido(db) -> dict:
     pedido = (request.form.get("pedido") or "").strip()
     if len(pedido) > MAX_TEXTO:
         return {"ok": False, "msg": "El pedido es demasiado largo. Déjelo más corto."}
-    archivos, error_archivos = _archivos_del_pedido()
+    archivos_nuevos, error_archivos = _archivos_del_pedido()
     if error_archivos:
         return {"ok": False, "msg": error_archivos}
-    if not pedido and not archivos:
+    previo = tomar_borrador(db)
+    documentos_previos = _leer_documentos(db) if previo else []
+    if len(documentos_previos) + len(archivos_nuevos) > MAX_ARCHIVOS:
+        return {"ok": False, "msg": f"Puede subir hasta {MAX_ARCHIVOS} documentos."}
+    archivos = documentos_previos + archivos_nuevos
+    if previo:
+        if not pedido and not archivos_nuevos:
+            return {"ok": False, "msg": "Escriba qué quiere corregir o adjunte otro documento."}
+    elif not pedido and not archivos:
         return {"ok": False, "msg": "Escriba el pedido o adjunte hasta 5 documentos."}
     try:
         cliente_elegido = int(request.form.get("cliente_id") or 0) or None
     except (TypeError, ValueError):
         cliente_elegido = None
+    if cliente_elegido is None and previo and previo.get("cliente_elegido"):
+        try:
+            cliente_elegido = int(previo.get("cliente_elegido")) or None
+        except (TypeError, ValueError):
+            cliente_elegido = None
     tipo_pedido = (request.form.get("tipo_venta") or "").strip().lower()
+    if tipo_pedido not in TIPOS_VENTA and previo:
+        tipo_pedido = str(previo.get("tipo_pedido") or previo.get("tipo_venta") or "").strip().lower()
     catalogo = _catalogo(db)
+    partes_pedido = []
+    if previo:
+        partes_pedido.append(
+            "Esta es la cotización que ya armaste. El usuario quiere seguir conversando y corregirla."
+        )
+        partes_pedido.append(
+            "Cotización actual:\n"
+            + json.dumps(
+                {
+                    "tipo_venta": previo.get("tipo_venta"),
+                    "titulo": previo.get("titulo"),
+                    "proyecto": previo.get("proyecto"),
+                    "asunto": previo.get("asunto"),
+                    "cliente": previo.get("cliente_nombre"),
+                    "validez_dias": previo.get("validez_dias"),
+                    "items": previo.get("items") or [],
+                    "notas": previo.get("notas"),
+                },
+                ensure_ascii=False,
+            )
+        )
+        if previo.get("pedido"):
+            partes_pedido.append("Pedido original:\n" + str(previo.get("pedido")))
+        partes_pedido.append(
+            "Ajuste pedido ahora:\n" + (pedido or "Revise los documentos nuevos y actualice la cotización.")
+        )
+        partes_pedido.append(
+            "Devuelve la cotización completa. Conserva lo que el usuario no pidió cambiar."
+        )
+    elif pedido:
+        partes_pedido.append(pedido)
     if catalogo:
         nombres = ", ".join(
             f"{p['nombre']} ({p['unidad']}, ${int(float(p['precio'] or 0))})"
             for p in catalogo[:80]
         )
-        pedido_modelo = (pedido + "\n\nCatálogo de la empresa:\n" + nombres).strip()
-    else:
-        pedido_modelo = pedido
+        partes_pedido.append("Catálogo de la empresa:\n" + nombres)
+    pedido_modelo = "\n\n".join(partes_pedido).strip()
     try:
         crudo = _llamar_gemini(clave, pedido_modelo, archivos)
     except Exception as exc:
@@ -427,6 +472,25 @@ def armar_desde_pedido(db) -> dict:
     propuesta["cliente_id"] = _cliente_id(db, propuesta.get("cliente_nombre") or "", cliente_elegido)
     if not propuesta["items"]:
         return {"ok": False, "msg": "La IA no encontró ítems para cotizar. Precise el pedido."}
+    mensajes = list((previo or {}).get("mensajes") or [])
+    mensajes.append(
+        {
+            "rol": "usuario",
+            "texto": pedido or "Adjunté documentos para armar la cotización.",
+            "documentos": [nombre for nombre, _mime, _blob in archivos_nuevos],
+        }
+    )
+    mensajes.append({"rol": "ia", "texto": _resumen_ia(propuesta), "documentos": []})
+    propuesta["pedido"] = str((previo or {}).get("pedido") or pedido)
+    propuesta["mensajes"] = mensajes[-20:]
+    propuesta["documentos"] = [nombre for nombre, _mime, _blob in archivos]
+    propuesta["cliente_elegido"] = cliente_elegido
+    propuesta["tipo_pedido"] = tipo_pedido if tipo_pedido in TIPOS_VENTA else ""
+    if previo:
+        propuesta = _conservar_conversacion(propuesta, previo)
+        propuesta["mensajes"] = mensajes[-20:]
+        propuesta["documentos"] = [nombre for nombre, _mime, _blob in archivos]
+    _guardar_documentos(db, archivos)
     guardar_borrador(propuesta, db)
     return {"ok": True, "msg": ""}
 
@@ -448,6 +512,18 @@ def ensure_borrador_schema(db) -> None:
             usuario TEXT PRIMARY KEY,
             payload TEXT NOT NULL,
             actualizado TEXT NOT NULL
+        )
+        """
+    )
+    db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS cotizacion_ia_documento (
+            usuario TEXT NOT NULL,
+            orden INTEGER NOT NULL,
+            nombre TEXT NOT NULL,
+            mime TEXT NOT NULL,
+            contenido BLOB NOT NULL,
+            PRIMARY KEY (usuario, orden)
         )
         """
     )
@@ -563,10 +639,70 @@ def limpiar_borrador(db=None) -> None:
     try:
         ensure_borrador_schema(conn)
         conn.execute("DELETE FROM cotizacion_ia_borrador WHERE usuario=?", (usuario,))
+        conn.execute("DELETE FROM cotizacion_ia_documento WHERE usuario=?", (usuario,))
         conn.commit()
     finally:
         if propia:
             conn.close()
+
+
+def _leer_documentos(db) -> list[tuple[str, str, bytes]]:
+    usuario = _usuario_borrador()
+    if not usuario:
+        return []
+    ensure_borrador_schema(db)
+    rows = db.execute(
+        """
+        SELECT nombre, mime, contenido
+        FROM cotizacion_ia_documento
+        WHERE usuario=?
+        ORDER BY orden
+        """,
+        (usuario,),
+    ).fetchall()
+    documentos = []
+    for row in rows:
+        blob = row["contenido"]
+        if isinstance(blob, memoryview):
+            blob = blob.tobytes()
+        documentos.append((row["nombre"], row["mime"], bytes(blob or b"")))
+    return documentos
+
+
+def _guardar_documentos(db, documentos: list[tuple[str, str, bytes]]) -> None:
+    usuario = _usuario_borrador()
+    if not usuario:
+        return
+    ensure_borrador_schema(db)
+    db.execute("DELETE FROM cotizacion_ia_documento WHERE usuario=?", (usuario,))
+    for orden, (nombre, mime, blob) in enumerate(documentos[:MAX_ARCHIVOS], 1):
+        db.execute(
+            """
+            INSERT INTO cotizacion_ia_documento (usuario, orden, nombre, mime, contenido)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (usuario, orden, nombre, mime, blob),
+        )
+    db.commit()
+
+
+def _resumen_ia(propuesta: dict) -> str:
+    titulo = str(propuesta.get("titulo") or "la cotización").strip()
+    n_items = len(propuesta.get("items") or [])
+    texto = f"Actualicé {titulo} con {n_items} ítem(s)."
+    aviso = str(propuesta.get("aviso") or "").strip()
+    if aviso:
+        texto += " " + aviso
+    return texto
+
+
+def _conservar_conversacion(propuesta: dict, previo: dict | None) -> dict:
+    if not previo:
+        return propuesta
+    for clave in ("pedido", "mensajes", "documentos", "cliente_elegido", "tipo_pedido"):
+        if clave in previo and clave not in propuesta:
+            propuesta[clave] = previo[clave]
+    return propuesta
 
 
 def borrador_desde_formulario() -> dict | None:
@@ -612,7 +748,7 @@ def borrador_desde_formulario() -> dict | None:
     if not items:
         return None
     previo = tomar_borrador() or {}
-    return {
+    propuesta = {
         "tipo_venta": tipo,
         "titulo": str(request.form.get("titulo") or "").strip(),
         "proyecto": str(request.form.get("proyecto") or "").strip(),
@@ -626,6 +762,7 @@ def borrador_desde_formulario() -> dict | None:
         "gg_pct": _num(request.form.get("gg_pct")),
         "utilidad_pct": _num(request.form.get("utilidad_pct")),
     }
+    return _conservar_conversacion(propuesta, previo)
 
 
 def register_cotizacion_ia_routes(app, login_required):
@@ -639,8 +776,8 @@ def register_cotizacion_ia_routes(app, login_required):
             if not result.get("ok"):
                 flash(result.get("msg") or "No se pudo armar la cotización.", "danger")
                 return redirect(url_for("cotizacion_ia"))
-            flash("Revise la cotización armada por la IA antes de guardarla.", "ok")
-            return redirect(url_for("cotizaciones_form"))
+            flash("La IA actualizó la cotización. Puede seguir conversando o revisarla antes de guardar.", "ok")
+            return redirect(url_for("cotizacion_ia"))
         ctx = contexto_pagina(db)
         borrador = tomar_borrador(db)
         db.close()
