@@ -187,14 +187,39 @@
           <p class="small text-muted">Sin centro de costo. El stock y el PMP suben cuando un administrador autoriza. El precio es neto unitario.</p>
           <input type="hidden" name="n_lineas" value="{{ lectura.lineas|length }}">
           {% for ln in lectura.lineas %}
-          <label class="form-label mt-2">Producto</label>
-          <input type="text" name="linea_nombre_{{ loop.index0 }}" class="form-control" value="{{ ln.producto_bodega or ln.descripcion }}">
+          {% set i = loop.index0 %}
+          <label class="form-label mt-2">Producto del documento</label>
+          <input type="text" name="linea_nombre_{{ i }}" class="form-control" value="{{ ln.descripcion }}">
+          {% if ln.candidatos %}
+          <div class="alert alert-warning small mt-2 mb-2">
+            Hay productos parecidos en bodega para <strong>{{ ln.descripcion }}</strong>. Indique cuál corresponde.
+          </div>
+          {% for c in ln.candidatos %}
+          <div class="form-check">
+            <input class="form-check-input js-eleccion-producto" type="radio" name="linea_eleccion_{{ i }}" id="linea_eleccion_{{ i }}_{{ c.id }}" value="{{ c.id }}" data-linea="{{ i }}" {% if ln.producto_id and ln.producto_id == c.id %}checked{% endif %}>
+            <label class="form-check-label" for="linea_eleccion_{{ i }}_{{ c.id }}">{{ c.producto }} · stock {{ c.stock }} {{ c.unidad }}</label>
+          </div>
+          {% endfor %}
+          <div class="form-check">
+            <input class="form-check-input js-eleccion-producto" type="radio" name="linea_eleccion_{{ i }}" id="linea_eleccion_{{ i }}_nuevo" value="nuevo" data-linea="{{ i }}">
+            <label class="form-check-label" for="linea_eleccion_{{ i }}_nuevo">Ninguno. Es un producto nuevo.</label>
+          </div>
+          {% else %}
+          <div class="alert alert-warning small mt-2 mb-2">
+            No hay un producto parecido en bodega para <strong>{{ ln.descripcion }}</strong>.
+          </div>
+          <input type="hidden" name="linea_eleccion_{{ i }}" value="nuevo">
+          {% endif %}
+          <div class="form-check mt-1 js-crear-producto" data-linea="{{ i }}" {% if ln.candidatos %}hidden{% endif %}>
+            <input class="form-check-input" type="checkbox" name="linea_crear_{{ i }}" value="1" id="linea_crear_{{ i }}">
+            <label class="form-check-label" for="linea_crear_{{ i }}">Sí, crear el producto nuevo {{ ln.descripcion }}.</label>
+          </div>
           <label class="form-label mt-1">Cantidad</label>
-          <input type="number" name="linea_cant_{{ loop.index0 }}" class="form-control" min="0" step="any" value="{{ ln.cantidad }}">
+          <input type="number" name="linea_cant_{{ i }}" class="form-control" min="0" step="any" value="{{ ln.cantidad }}">
           <label class="form-label mt-1">Unidad</label>
-          <input type="text" name="linea_um_{{ loop.index0 }}" class="form-control" value="{{ ln.unidad }}">
+          <input type="text" name="linea_um_{{ i }}" class="form-control" value="{{ ln.unidad }}">
           <label class="form-label mt-1">Neto unitario</label>
-          <input type="number" name="linea_neto_{{ loop.index0 }}" class="form-control" min="0" step="any" value="{{ ln.precio_unitario or '' }}">
+          <input type="number" name="linea_neto_{{ i }}" class="form-control" min="0" step="any" value="{{ ln.precio_unitario or '' }}">
           {% else %}
           <div class="alert alert-warning small">No se leyeron líneas. Cambie el tipo o vuelva a sacar la foto.</div>
           {% endfor %}
@@ -324,6 +349,18 @@
     lectorTipo.addEventListener('change', aplicarTipoLector);
     aplicarTipoLector();
   }
+  function mostrarCrearProducto(linea, crear) {
+    const caja = document.querySelector('.js-crear-producto[data-linea="' + linea + '"]');
+    if (!caja) return;
+    caja.hidden = !crear;
+    const check = caja.querySelector('input[type="checkbox"]');
+    if (check && !crear) check.checked = false;
+  }
+  document.querySelectorAll('.js-eleccion-producto').forEach(function (el) {
+    el.addEventListener('change', function () {
+      mostrarCrearProducto(el.getAttribute('data-linea'), el.value === 'nuevo');
+    });
+  });
   document.querySelectorAll('input[name="imputacion"]').forEach(function (el) {
     el.addEventListener('change', function () {
       const hidden = document.getElementById('lectorIvaBruto');
