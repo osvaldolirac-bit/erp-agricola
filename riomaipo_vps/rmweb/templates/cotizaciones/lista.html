@@ -12,7 +12,7 @@
   </div>
 </div>
 
-{% if borrador_ia %}
+{% if borrador_ia and (borrador_ia.items or borrador_ia.mensajes) %}
 <div class="alert alert-warning d-flex flex-wrap justify-content-between align-items-center gap-2">
   <div>
     <strong>Hay una cotización armada que todavía no se guardó.</strong>
@@ -23,6 +23,14 @@
     <a class="btn btn-warning fw-bold" href="{{ url_for('cotizacion_ia') }}">Continuar</a>
     <a class="btn btn-outline-secondary" href="{{ url_for('cotizaciones_form', descartar=1) }}">Descartar</a>
   </div>
+</div>
+{% elif borrador_ia and (borrador_ia.texto_pendiente or borrador_ia.pedido) %}
+<div class="alert alert-warning d-flex flex-wrap justify-content-between align-items-center gap-2">
+  <div>
+    <strong>Hay un pedido escrito en IA que todavía no se envió.</strong>
+    Al volver a IA, el texto sigue ahí.
+  </div>
+  <a class="btn btn-warning fw-bold" href="{{ url_for('cotizacion_ia') }}">Volver a IA</a>
 </div>
 {% endif %}
 
