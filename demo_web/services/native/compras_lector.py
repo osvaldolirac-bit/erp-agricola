@@ -180,6 +180,62 @@ def _proveedores_con_rut(conn, proveedores: list[dict]) -> list[dict]:
     return out
 
 
+_STOP_PRODUCTO = {
+    "SL", "LT", "KG", "CC", "ML", "UN", "GR", "DE", "DEL", "LA", "EL",
+    "LOS", "LAS", "CON", "PARA", "POR", "THE",
+}
+
+
+def _tokens_producto(nombre: str) -> set[str]:
+    tokens = set()
+    for tok in _norm(nombre).split():
+        if tok in _STOP_PRODUCTO or tok.isdigit() or len(tok) < 4:
+            continue
+        tokens.add(tok)
+    return tokens
+
+
+def _candidatos_producto(conn, nombre: str, limite: int = 8) -> list[dict]:
+    """Productos de bodega que se parecen al nombre leído en el documento."""
+    consulta = _norm(nombre)
+    if not consulta:
+        return []
+    tokens = _tokens_producto(nombre)
+    try:
+        rows = conn.execute(
+            """SELECT id, producto, COALESCE(stock, 0), COALESCE(unidad_medida, '')
+               FROM inventario ORDER BY producto"""
+        ).fetchall()
+    except Exception:
+        return []
+    hallados = []
+    for row in rows:
+        producto = str(row[1] or "").strip()
+        plano = _norm(producto)
+        if not plano:
+            continue
+        exacto = plano == consulta
+        contiene = consulta in plano or plano in consulta
+        comunes = tokens & _tokens_producto(producto)
+        if not (exacto or contiene or comunes):
+            continue
+        try:
+            stock_txt = f"{float(row[2] or 0):.2f}".rstrip("0").rstrip(".")
+        except (TypeError, ValueError):
+            stock_txt = str(row[2] or "0")
+        hallados.append(
+            {
+                "id": int(row[0]),
+                "producto": producto,
+                "stock": stock_txt,
+                "unidad": str(row[3] or ""),
+                "exacto": exacto,
+            }
+        )
+    hallados.sort(key=lambda item: (not item["exacto"], item["producto"]))
+    return hallados[:limite]
+
+
 def _match_producto(conn, nombre: str) -> tuple[int | None, str]:
     try:
         from demo_web.services.espino_compras_kardex import match_producto_id
@@ -207,9 +263,11 @@ def enriquecer_lectura(conn, lectura: dict) -> dict:
     lineas = []
     for ln in data.get("lineas") or []:
         item = dict(ln)
-        pid, nombre = _match_producto(conn, item.get("descripcion") or "")
-        item["producto_id"] = pid
-        item["producto_bodega"] = nombre
+        candidatos = _candidatos_producto(conn, item.get("descripcion") or "")
+        item["candidatos"] = candidatos
+        exactos = [c for c in candidatos if c.get("exacto")]
+        item["producto_id"] = exactos[0]["id"] if len(exactos) == 1 else None
+        item["producto_bodega"] = exactos[0]["producto"] if len(exactos) == 1 else ""
         if not item.get("precio_unitario") and item.get("total") and item.get("cantidad"):
             try:
                 item["precio_unitario"] = float(item["total"]) / float(item["cantidad"])
@@ -670,9 +728,28 @@ def preparar_guardado(demo, conn) -> dict | None:
             return {"ok": False, "msg": "Cantidad o precio de una línea no es válido."}
         if cant <= 0 or neto <= 0:
             return {"ok": False, "msg": "Cada insumo necesita cantidad y precio neto."}
-        pid, nombre_bodega = _match_producto(conn, nombre)
-        if nombre_bodega:
-            nombre = nombre_bodega
+        eleccion = (request.form.get(f"linea_eleccion_{i}") or "").strip()
+        if eleccion == "nuevo":
+            if request.form.get(f"linea_crear_{i}") != "1":
+                return {
+                    "ok": False,
+                    "msg": f"Confirme si desea crear el producto nuevo {nombre}.",
+                }
+            pid = None
+        elif eleccion.isdigit():
+            row = conn.execute(
+                "SELECT id, producto FROM inventario WHERE id=?",
+                (int(eleccion),),
+            ).fetchone()
+            if not row:
+                return {"ok": False, "msg": "El producto elegido ya no está en bodega."}
+            pid = int(row[0])
+            nombre = str(row[1] or nombre)
+        else:
+            return {
+                "ok": False,
+                "msg": f"Indique si {nombre} coincide con un producto de bodega o confirme crear uno nuevo.",
+            }
         unidad = (request.form.get(f"linea_um_{i}") or "").strip() or getattr(
             demo, "DEFAULT_UNIDAD_INSUMO", "kg"
         )
