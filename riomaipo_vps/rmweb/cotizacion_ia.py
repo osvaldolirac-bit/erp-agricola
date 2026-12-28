@@ -362,19 +362,205 @@ def armar_desde_pedido(db) -> dict:
     propuesta["cliente_id"] = _cliente_id(db, propuesta.get("cliente_nombre") or "", cliente_elegido)
     if not propuesta["items"]:
         return {"ok": False, "msg": "La IA no encontró ítems para cotizar. Precise el pedido."}
-    session[SESION_BORRADOR] = propuesta
-    session.modified = True
+    guardar_borrador(propuesta, db)
     return {"ok": True, "msg": ""}
 
 
-def tomar_borrador() -> dict | None:
-    data = session.get(SESION_BORRADOR)
-    return data if isinstance(data, dict) else None
+def _usuario_borrador() -> str:
+    return str(session.get("auth_user") or "").strip()
 
 
-def limpiar_borrador() -> None:
+def _abrir_db(db):
+    if db is not None:
+        return db, False
+    return core.conn(), True
+
+
+def ensure_borrador_schema(db) -> None:
+    db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS cotizacion_ia_borrador (
+            usuario TEXT PRIMARY KEY,
+            payload TEXT NOT NULL,
+            actualizado TEXT NOT NULL
+        )
+        """
+    )
+
+
+def _payload_valido(data) -> dict | None:
+    if not isinstance(data, dict):
+        return None
+    items = data.get("items")
+    if items is not None and not isinstance(items, list):
+        return None
+    return data
+
+
+def _leer_borrador_db(db, usuario: str) -> dict | None:
+    if not usuario:
+        return None
+    ensure_borrador_schema(db)
+    row = db.execute(
+        "SELECT payload FROM cotizacion_ia_borrador WHERE usuario=?",
+        (usuario,),
+    ).fetchone()
+    if not row:
+        return None
+    try:
+        crudo = row["payload"]
+    except (TypeError, KeyError, IndexError):
+        crudo = row[0]
+    try:
+        data = json.loads(crudo)
+    except (TypeError, ValueError):
+        return None
+    return _payload_valido(data)
+
+
+def _escribir_borrador_db(db, usuario: str, propuesta: dict) -> None:
+    if not usuario:
+        return
+    ensure_borrador_schema(db)
+    db.execute(
+        """
+        INSERT INTO cotizacion_ia_borrador (usuario, payload, actualizado)
+        VALUES (?, ?, ?)
+        ON CONFLICT(usuario) DO UPDATE SET
+            payload=excluded.payload,
+            actualizado=excluded.actualizado
+        """,
+        (
+            usuario,
+            json.dumps(propuesta, ensure_ascii=False),
+            core.ahora_chile().isoformat(timespec="seconds"),
+        ),
+    )
+    db.commit()
+
+
+def guardar_borrador(propuesta: dict, db=None) -> None:
+    data = _payload_valido(propuesta)
+    if data is None:
+        return
+    session[SESION_BORRADOR] = data
+    session.modified = True
+    usuario = _usuario_borrador()
+    if not usuario or not session.get("auth_ok"):
+        return
+    conn, propia = _abrir_db(db)
+    try:
+        _escribir_borrador_db(conn, usuario, data)
+    finally:
+        if propia:
+            conn.close()
+
+
+def migrar_borrador_sesion(db=None) -> None:
+    """Pasa a la base un borrador que todavía vive solo en la cookie."""
+    data = _payload_valido(session.get(SESION_BORRADOR))
+    usuario = _usuario_borrador()
+    if data is None or not usuario or not session.get("auth_ok"):
+        return
+    conn, propia = _abrir_db(db)
+    try:
+        if _leer_borrador_db(conn, usuario) is None:
+            _escribir_borrador_db(conn, usuario, data)
+    finally:
+        if propia:
+            conn.close()
+
+
+def tomar_borrador(db=None) -> dict | None:
+    usuario = _usuario_borrador()
+    conn, propia = _abrir_db(db)
+    try:
+        if usuario and session.get("auth_ok"):
+            migrar_borrador_sesion(conn)
+            guardado = _leer_borrador_db(conn, usuario)
+            if guardado is not None:
+                session[SESION_BORRADOR] = guardado
+                session.modified = True
+                return guardado
+    finally:
+        if propia:
+            conn.close()
+    return _payload_valido(session.get(SESION_BORRADOR))
+
+
+def limpiar_borrador(db=None) -> None:
     session.pop(SESION_BORRADOR, None)
     session.modified = True
+    usuario = _usuario_borrador()
+    if not usuario:
+        return
+    conn, propia = _abrir_db(db)
+    try:
+        ensure_borrador_schema(conn)
+        conn.execute("DELETE FROM cotizacion_ia_borrador WHERE usuario=?", (usuario,))
+        conn.commit()
+    finally:
+        if propia:
+            conn.close()
+
+
+def borrador_desde_formulario() -> dict | None:
+    """Arma el borrador con lo que está en el formulario, incluidos los cambios aún no guardados."""
+    tipo = (request.form.get("tipo_venta") or "servicio").strip().lower()
+    if tipo not in TIPOS_VENTA:
+        tipo = "servicio"
+    try:
+        cliente_id = int(request.form.get("cliente_id") or 0) or None
+    except (TypeError, ValueError):
+        cliente_id = None
+    validez = _num(request.form.get("validez"))
+    descs = request.form.getlist("desc")
+    obss = request.form.getlist("obs")
+    unds = request.form.getlist("und")
+    cants = request.form.getlist("cant")
+    valores = request.form.getlist("valor")
+    pids = request.form.getlist("producto_id")
+    diass = request.form.getlist("dias")
+    items = []
+    for i, desc in enumerate(descs):
+        texto = str(desc or "").strip()
+        if not texto:
+            continue
+        try:
+            pid = int(pids[i] or 0) if i < len(pids) else 0
+        except (TypeError, ValueError):
+            pid = 0
+        cantidad = _num(cants[i] if i < len(cants) else None)
+        precio = _num(valores[i] if i < len(valores) else None)
+        dias = _num(diass[i] if i < len(diass) else None)
+        items.append(
+            {
+                "producto_id": pid or None,
+                "descripcion": texto,
+                "obs": str(obss[i] if i < len(obss) else "").strip(),
+                "unidad": str(unds[i] if i < len(unds) else "").strip() or "un",
+                "cantidad": cantidad if cantidad and cantidad > 0 else 1.0,
+                "dias_arriendo": dias or 0,
+                "precio_unitario": precio if precio and precio > 0 else 0.0,
+            }
+        )
+    if not items:
+        return None
+    previo = tomar_borrador() or {}
+    return {
+        "tipo_venta": tipo,
+        "titulo": str(request.form.get("titulo") or "").strip(),
+        "proyecto": str(request.form.get("proyecto") or "").strip(),
+        "asunto": str(request.form.get("asunto") or "").strip(),
+        "cliente_id": cliente_id,
+        "cliente_nombre": str(previo.get("cliente_nombre") or "").strip(),
+        "validez_dias": int(validez) if validez and validez > 0 else None,
+        "items": items[:24],
+        "notas": str(request.form.get("notas") or "").strip(),
+        "aviso": str(previo.get("aviso") or "").strip(),
+        "gg_pct": _num(request.form.get("gg_pct")),
+        "utilidad_pct": _num(request.form.get("utilidad_pct")),
+    }
 
 
 def register_cotizacion_ia_routes(app, login_required):
@@ -391,5 +577,22 @@ def register_cotizacion_ia_routes(app, login_required):
             flash("Revise la cotización armada por la IA antes de guardarla.", "ok")
             return redirect(url_for("cotizaciones_form"))
         ctx = contexto_pagina(db)
+        borrador = tomar_borrador(db)
         db.close()
-        return render_template("cotizaciones/ia.html", active="cotizacion_ia", **ctx)
+        return render_template(
+            "cotizaciones/ia.html",
+            active="cotizacion_ia",
+            borrador_ia=borrador,
+            **ctx,
+        )
+
+    @app.post("/cotizaciones/ia/borrador")
+    @login_required
+    def cotizacion_ia_guardar_borrador():
+        if tomar_borrador() is None:
+            return {"ok": False, "msg": "No hay una cotización sin guardar."}, 409
+        propuesta = borrador_desde_formulario()
+        if propuesta is None:
+            return {"ok": False, "msg": "El formulario no tiene ítems para conservar."}, 400
+        guardar_borrador(propuesta)
+        return {"ok": True}

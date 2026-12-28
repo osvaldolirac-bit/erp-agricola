@@ -12,6 +12,20 @@
   </div>
 </div>
 
+{% if borrador_ia %}
+<div class="alert alert-warning d-flex flex-wrap justify-content-between align-items-center gap-2">
+  <div>
+    <strong>Hay una cotización armada que todavía no se guardó.</strong>
+    {% if borrador_ia.titulo %} {{ borrador_ia.titulo }}.{% endif %}
+    Puede retomarla, aunque haya salido del formulario.
+  </div>
+  <div class="d-flex gap-2">
+    <a class="btn btn-warning fw-bold" href="{{ url_for('cotizaciones_form') }}">Continuar</a>
+    <a class="btn btn-outline-secondary" href="{{ url_for('cotizaciones_form', descartar=1) }}">Descartar</a>
+  </div>
+</div>
+{% endif %}
+
 <div class="kpi-grid">
   <div class="kpi blue"><div class="label">Total</div><div class="value">{{ kpis.n_total }} Cotizaciones</div><div class="hint">{{ clp(kpis.sum_total) }}</div></div>
   <div class="kpi cyan"><div class="label">Aprobadas</div><div class="value">{{ kpis.n_apr }} Cotizaciones</div><div class="hint">{{ clp(kpis.sum_apr) }}</div></div>

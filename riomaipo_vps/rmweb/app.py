@@ -236,6 +236,14 @@ p{margin:0;color:#5f6b64;font-size:1.02rem;line-height:1.45}
             core.init_db(ten.get("db"), ten.get("empresa_default"))
             _TENANT_DB_INIT.add(init_key)
 
+    if session.get("auth_ok") and session.get("cotizacion_ia_borrador"):
+        try:
+            from rmweb.cotizacion_ia import migrar_borrador_sesion
+
+            migrar_borrador_sesion()
+        except Exception:
+            pass
+
 
 
 @app.before_request
@@ -980,10 +988,14 @@ def cotizaciones_list():
     conv = (n_apr / n_total * 100) if n_total else 0
     anio_util = core.hoy_chile().year
     utilidad = core.resumen_utilidad_cotizaciones(db, anio_util)
+    from rmweb.cotizacion_ia import tomar_borrador
+
+    borrador_ia = tomar_borrador(db)
     db.close()
     return render_template(
         "cotizaciones/lista.html",
         active="cotizaciones",
+        borrador_ia=borrador_ia,
         rows=rows,
         anio_util=anio_util,
         utilidad=utilidad,
@@ -1057,10 +1069,11 @@ def cotizaciones_form(cot_id: int | None = None):
     if not edit and request.method == "GET":
         from rmweb.cotizacion_ia import limpiar_borrador, tomar_borrador
 
-        if request.args.get("nueva"):
-            limpiar_borrador()
+        if request.args.get("descartar"):
+            limpiar_borrador(db)
         else:
-            ia = tomar_borrador()
+            # nueva=1 ya no borra una cotización armada y todavía no guardada.
+            ia = tomar_borrador(db)
         if ia:
             ia_aviso = ia.get("aviso") or ""
             items = ia.get("items") or []
@@ -1292,7 +1305,7 @@ def cotizaciones_form(cot_id: int | None = None):
                 flash(msg, "ok")
             from rmweb.cotizacion_ia import limpiar_borrador
 
-            limpiar_borrador()
+            limpiar_borrador(db)
             db.close()
             return redirect(url_for("cotizaciones_detalle", cot_id=cid))
 
