@@ -207,7 +207,7 @@
           <label class="form-check-label" for="confirmarCliente">Sí, seguir con la compra</label>
         </div>
         {% endif %}
-        <button type="submit" class="btn btn-primary btn-lg w-100 mt-3" {% if not proveedor_sugerido and not proveedores %}disabled{% endif %}>Enviar para autorización</button>
+        <button type="submit" id="btnEnviarCompra" class="btn btn-primary btn-lg w-100 mt-3" {% if not proveedor_sugerido and not proveedores %}disabled{% endif %}>Enviar para autorización</button>
       </form>
       <form method="post" class="mt-2">
         <input type="hidden" name="action" value="descartar_lectura">
@@ -321,6 +321,29 @@
   if (destinoCompra) destinoCompra.addEventListener('change', aplicarDestino);
   if (modoCompra) modoCompra.addEventListener('change', aplicarDestino);
   if (destinoCompra) aplicarDestino();
+
+  (function () {
+    const form = document.getElementById('formLectura');
+    const btn = document.getElementById('btnEnviarCompra');
+    if (!form || !btn) return;
+    const textoOriginal = btn.textContent;
+    const estabaDeshabilitado = btn.disabled;
+    let enviando = false;
+    form.addEventListener('submit', function (ev) {
+      if (enviando || btn.disabled) {
+        ev.preventDefault();
+        return false;
+      }
+      enviando = true;
+      btn.disabled = true;
+      btn.textContent = 'Registrando…';
+      setTimeout(function () {
+        enviando = false;
+        btn.disabled = estabaDeshabilitado;
+        btn.textContent = textoOriginal;
+      }, 70000);
+    });
+  })();
 
   {% if not acceso %}
   (function () {
