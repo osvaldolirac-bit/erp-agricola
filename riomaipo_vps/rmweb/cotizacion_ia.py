@@ -836,21 +836,29 @@ def _escribir_borrador_db(db, usuario: str, propuesta: dict) -> None:
     db.commit()
 
 
+def _soltar_borrador_cookie() -> None:
+    """Saca el borrador de la cookie. La cotización vive en la base."""
+    if SESION_BORRADOR in session:
+        session.pop(SESION_BORRADOR, None)
+        session.modified = True
+
+
 def guardar_borrador(propuesta: dict, db=None) -> None:
     data = _payload_valido(propuesta)
     if data is None:
         return
+    usuario = _usuario_borrador()
+    if usuario and session.get("auth_ok"):
+        conn, propia = _abrir_db(db)
+        try:
+            _escribir_borrador_db(conn, usuario, data)
+        finally:
+            if propia:
+                conn.close()
+        _soltar_borrador_cookie()
+        return
     session[SESION_BORRADOR] = data
     session.modified = True
-    usuario = _usuario_borrador()
-    if not usuario or not session.get("auth_ok"):
-        return
-    conn, propia = _abrir_db(db)
-    try:
-        _escribir_borrador_db(conn, usuario, data)
-    finally:
-        if propia:
-            conn.close()
 
 
 def migrar_borrador_sesion(db=None) -> None:
@@ -863,6 +871,8 @@ def migrar_borrador_sesion(db=None) -> None:
     try:
         if _leer_borrador_db(conn, usuario) is None:
             _escribir_borrador_db(conn, usuario, data)
+        if _leer_borrador_db(conn, usuario) is not None:
+            _soltar_borrador_cookie()
     finally:
         if propia:
             conn.close()
@@ -876,8 +886,6 @@ def tomar_borrador(db=None) -> dict | None:
             migrar_borrador_sesion(conn)
             guardado = _leer_borrador_db(conn, usuario)
             if guardado is not None:
-                session[SESION_BORRADOR] = guardado
-                session.modified = True
                 return guardado
     finally:
         if propia:
