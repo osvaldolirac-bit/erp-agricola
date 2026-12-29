@@ -339,6 +339,208 @@ def append_lead(row: dict[str, Any]) -> None:
         fh.write(json.dumps(row, ensure_ascii=False) + "\n")
 
 
+def receptor_admin_demo(secrets_path: str) -> str:
+    """Correo del administrador (correo_receptor) sin exponer la clave SMTP."""
+    path = (secrets_path or "").strip()
+    if not path or not os.path.isfile(path):
+        return ""
+    en = False
+    receptor = ""
+    emisor = ""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            for raw in fh:
+                line = raw.strip()
+                if not line or line.startswith("#"):
+                    continue
+                if line.startswith("[") and line.endswith("]"):
+                    en = line.lower() == "[gmail_smtp]"
+                    continue
+                if not en or "=" not in line:
+                    continue
+                key, _, val = line.partition("=")
+                key = key.strip()
+                val = val.strip().strip('"').strip("'")
+                if key == "correo_receptor":
+                    receptor = val
+                elif key == "correo_emisor":
+                    emisor = val
+    except OSError:
+        return ""
+    return receptor or emisor
+
+
+def _fecha_txt(fecha_expira: str) -> str:
+    try:
+        return date.fromisoformat(str(fecha_expira or "")[:10]).strftime("%d-%m-%Y")
+    except Exception:
+        return str(fecha_expira or "")
+
+
+def html_aviso_admin_creacion(
+    *,
+    email: str,
+    fecha_expira: str,
+    dias: int,
+    nombre: str = "",
+    telefono: str = "",
+) -> str:
+    from erp_correo_html import html_esc, plantilla_correo_html
+
+    filas = [
+        f"<p><b>Usuario:</b> {html_esc(email)}</p>",
+        f"<p><b>Vigente hasta:</b> {html_esc(_fecha_txt(fecha_expira))} ({int(dias)} días)</p>",
+    ]
+    if (nombre or "").strip():
+        filas.insert(0, f"<p><b>Nombre:</b> {html_esc(nombre.strip())}</p>")
+    if (telefono or "").strip():
+        filas.append(f"<p><b>Teléfono:</b> {html_esc(telefono.strip())}</p>")
+    cuerpo = (
+        "<p>Se creó un usuario de prueba en <b>ERP Agrícola DEMO</b>.</p>"
+        + "".join(filas)
+        + "<p>La clave de acceso se envió solo al correo del usuario.</p>"
+    )
+    return plantilla_correo_html(
+        "acceso",
+        "Nuevo usuario de prueba",
+        cuerpo,
+        nombre_erp="DEMO Agrícola",
+    )
+
+
+def html_aviso_admin_ingreso(*, email: str, nombre: str = "") -> str:
+    from erp_correo_html import html_esc, plantilla_correo_html
+
+    quien = html_esc((nombre or "").strip() or email)
+    cuerpo = f"""
+      <p>Un usuario de prueba ingresó al <b>ERP Agrícola DEMO</b>.</p>
+      <p><b>Usuario:</b> {html_esc(email)}<br>
+         <b>Nombre:</b> {quien}</p>
+    """
+    return plantilla_correo_html(
+        "acceso",
+        "Nuevo ingreso de usuario de prueba",
+        cuerpo,
+        nombre_erp="DEMO Agrícola",
+    )
+
+
+def enviar_aviso_creacion_prueba(
+    *,
+    secrets_path: str,
+    email: str,
+    fecha_expira: str,
+    dias: int,
+    nombre: str = "",
+    telefono: str = "",
+) -> bool:
+    admin = receptor_admin_demo(secrets_path)
+    email_n = (email or "").strip()
+    if not admin or admin.lower() == email_n.lower():
+        return False
+    return _smtp_send(
+        secrets_path,
+        to=admin,
+        subject=f"Nuevo usuario de prueba Agrícola: {email_n}",
+        html=html_aviso_admin_creacion(
+            email=email_n,
+            fecha_expira=fecha_expira,
+            dias=dias,
+            nombre=nombre,
+            telefono=telefono,
+        ),
+    )
+
+
+def _aviso_ingreso_path() -> str:
+    return os.path.join(_status_dir(), "aviso_primer_ingreso_agricola.json")
+
+
+def _leer_avisos_ingreso() -> dict[str, Any]:
+    path = _aviso_ingreso_path()
+    try:
+        if os.path.isfile(path):
+            with open(path, encoding="utf-8") as fh:
+                loaded = json.load(fh)
+            if isinstance(loaded, dict):
+                return loaded
+    except Exception:
+        return {}
+    return {}
+
+
+def _primer_ingreso_pendiente(email: str) -> bool:
+    email_n = (email or "").strip().lower()
+    if not email_n:
+        return False
+    return email_n not in _leer_avisos_ingreso()
+
+
+def _marcar_primer_ingreso(email: str) -> None:
+    email_n = (email or "").strip().lower()
+    if not email_n:
+        return
+    data = _leer_avisos_ingreso()
+    data[email_n] = datetime.now(timezone.utc).isoformat()
+    path = _aviso_ingreso_path()
+    try:
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(data, fh, ensure_ascii=False)
+    except Exception:
+        pass
+
+
+def usuario_prueba_demo(db_path: str, email: str) -> tuple[bool, str]:
+    """True si el correo es un usuario de prueba vigente, con su nombre si existe."""
+    email_n = (email or "").strip().lower()
+    if not email_n or es_permanente(email_n) or not db_path:
+        return False, ""
+    conn = sqlite3.connect(db_path)
+    try:
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(usuarios)")}
+        if "fecha_expira" not in cols:
+            return False, ""
+        nombre_sql = "nombre" if "nombre" in cols else "''"
+        row = conn.execute(
+            f"SELECT fecha_expira, {nombre_sql} FROM usuarios WHERE lower(email)=lower(?)",
+            (email_n,),
+        ).fetchone()
+    finally:
+        conn.close()
+    if not row:
+        return False, ""
+    exp = str(row[0] or "").strip()
+    if not exp or not usuario_prueba_vigente(exp):
+        return False, ""
+    return True, str(row[1] or "").strip()
+
+
+def avisar_primer_ingreso_prueba(
+    *,
+    secrets_path: str,
+    db_path: str,
+    email: str,
+) -> bool:
+    ok_user, nombre = usuario_prueba_demo(db_path, email)
+    if not ok_user:
+        return False
+    if not _primer_ingreso_pendiente(email):
+        return False
+    admin = receptor_admin_demo(secrets_path)
+    email_n = (email or "").strip()
+    if not admin or admin.lower() == email_n.lower():
+        return False
+    ok = _smtp_send(
+        secrets_path,
+        to=admin,
+        subject=f"Nuevo ingreso de usuario de prueba: {email_n}",
+        html=html_aviso_admin_ingreso(email=email_n, nombre=nombre),
+    )
+    if ok:
+        _marcar_primer_ingreso(email_n)
+    return ok
+
+
 def enviar_correo_acceso(
     *,
     secrets_path: str,

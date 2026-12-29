@@ -209,6 +209,7 @@ def create_app(config_class=Config) -> Flask:
             append_lead,
             crear_usuario_demo,
             crear_y_enviar_codigo_probar,
+            enviar_aviso_creacion_prueba,
             enviar_correo_acceso,
             es_permanente,
             validar_codigo_probar,
@@ -358,6 +359,17 @@ def create_app(config_class=Config) -> Flask:
                                     fecha_expira=exp,
                                     dias=dias,
                                     login_url=f"https://erpmaster.cl/agricola/login?acceso={quote(email_u)}",
+                                )
+                            except Exception:
+                                pass
+                            try:
+                                enviar_aviso_creacion_prueba(
+                                    secrets_path=secrets_path,
+                                    email=email_u,
+                                    fecha_expira=exp,
+                                    dias=dias,
+                                    nombre=nombre_u,
+                                    telefono=telefono_u,
                                 )
                             except Exception:
                                 pass
