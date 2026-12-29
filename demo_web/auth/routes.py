@@ -76,6 +76,19 @@ def _maybe_alert_login(*, email: str, exitoso: bool, tenant_slug: str | None = N
     em = (email or "").strip().lower()
     slug = (tenant_slug or "").strip().lower()
     if slug == "demo":
+        if exitoso:
+            try:
+                from demo_web.demo_probar import avisar_primer_ingreso_prueba
+                from demo_web.tenants import get_tenant
+
+                ten = get_tenant("demo") or {}
+                avisar_primer_ingreso_prueba(
+                    secrets_path=ten.get("secrets") or "",
+                    db_path=ten.get("db") or "",
+                    email=email,
+                )
+            except Exception:
+                pass
         return
     try:
         from erp_correo_html import omitir_alerta_acceso

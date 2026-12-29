@@ -2751,6 +2751,8 @@ def probar():
                                 admin_email=receptor_admin(secrets_path),
                                 fecha_expira=exp,
                                 dias=dias,
+                                nombre=nombre_u,
+                                telefono=telefono_u,
                             )
                         except Exception:
                             pass
