@@ -53,13 +53,29 @@ TENANTS: dict[str, dict[str, Any]] = _build_tenants()
 
 
 def list_tenants() -> list[dict[str, Any]]:
-    return [TENANTS[k] for k in ("concepcion", "demo", "globalgap") if k in TENANTS]
+    base = [TENANTS[k] for k in ("concepcion", "demo", "globalgap") if k in TENANTS]
+    try:
+        from demo_web.tenants_prueba import listar_tenants_prueba
+
+        base.extend(listar_tenants_prueba())
+    except Exception:
+        pass
+    return base
 
 
 def get_tenant(slug: str | None) -> dict[str, Any] | None:
     if not slug:
         return None
-    return TENANTS.get(str(slug).strip().lower())
+    wanted = str(slug).strip().lower()
+    found = TENANTS.get(wanted)
+    if found:
+        return found
+    try:
+        from demo_web.tenants_prueba import tenant_prueba
+
+        return tenant_prueba(wanted)
+    except Exception:
+        return None
 
 
 def reload_tenants() -> None:

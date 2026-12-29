@@ -468,7 +468,7 @@ def validar_conexion_packs() -> list[str]:
 def pricing_context(tenant_slug: str | None) -> dict[str, Any]:
     """Fees visibles en el ERP del tenant DEMO Agrícola."""
     slug = (tenant_slug or "").strip().lower()
-    show = slug == "demo"
+    show = slug == "demo" or slug.startswith("prueba-")
     suma = suma_modulos()
     suma_campo = suma_modulos_keys(PACK_CAMPO["modulos"])
     suma_patio = suma_modulos_keys(PACK_PATIO["modulos"])

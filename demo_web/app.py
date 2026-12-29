@@ -207,7 +207,6 @@ def create_app(config_class=Config) -> Flask:
             CLAVE_DEMO,
             DEMO_DIAS_PRUEBA,
             append_lead,
-            crear_usuario_demo,
             crear_y_enviar_codigo_probar,
             enviar_aviso_creacion_prueba,
             enviar_correo_acceso,
@@ -299,8 +298,9 @@ def create_app(config_class=Config) -> Flask:
                         nombre_u = (payload or {}).get("nombre") or nombre
                         telefono_u = (payload or {}).get("telefono") or telefono
                         email_u = (payload or {}).get("email") or email
-                        c_ok, c_msg, exp = crear_usuario_demo(
-                            db_path=db_path,
+                        from demo_web.tenants_prueba import crear_tenant_prueba
+
+                        c_ok, c_msg, exp, _db_prueba = crear_tenant_prueba(
                             email=email_u,
                             nombre=nombre_u,
                             telefono=telefono_u,
