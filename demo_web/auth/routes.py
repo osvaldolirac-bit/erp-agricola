@@ -75,13 +75,13 @@ def _maybe_alert_login(*, email: str, exitoso: bool, tenant_slug: str | None = N
     """Alerta SMTP de ingreso — sin spam en DEMO público ni cuentas internas."""
     em = (email or "").strip().lower()
     slug = (tenant_slug or "").strip().lower()
-    if slug == "demo":
+    if slug == "demo" or slug.startswith("prueba-"):
         if exitoso:
             try:
                 from demo_web.demo_probar import avisar_primer_ingreso_prueba
                 from demo_web.tenants import get_tenant
 
-                ten = get_tenant("demo") or {}
+                ten = get_tenant(slug) or get_tenant("demo") or {}
                 avisar_primer_ingreso_prueba(
                     secrets_path=ten.get("secrets") or "",
                     db_path=ten.get("db") or "",
@@ -138,6 +138,8 @@ def _find_login_matches(email: str, password: str) -> list[dict]:
             )
         except Exception:
             continue
+    if any(str(m.get("slug") or "").startswith("prueba-") for m in matches):
+        matches = [m for m in matches if m.get("slug") != "demo"]
     return matches
 
 
