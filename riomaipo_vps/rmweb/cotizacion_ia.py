@@ -99,6 +99,22 @@ dudas anota lo que no quedó claro, incluidas las medidas que no se pudieron lee
 materiales_sodimac lleva una búsqueda corta por cada material nuevo cuando el usuario pide precios de sodimac.cl. Si no pidió Sodimac, deja la lista vacía.
 """
 
+PROMPT_CONSULTA = """Respondes una pregunta sobre una cotización ya armada.
+Responde solo con un JSON, sin texto alrededor.
+
+No cambies ítems, cantidades, unidades ni precios.
+Usa solo los datos de la cotización entregada.
+Si la pregunta nombra un ítem, identifícalo. 1.6 significa el ítem 6 cuando no existe un ítem llamado 1.6.
+Explica el precio unitario con la cuenta que está en obs: producto, precio publicado, unidad de venta y división.
+Si esa cuenta no está en la cotización, dilo. No inventes un precio ni una cuenta.
+Responde en español, en un párrafo claro.
+
+JSON:
+{
+  "respuesta": ""
+}
+"""
+
 PROMPT_SODIMAC = """Actualizas una cotización con precios publicados en sodimac.cl.
 Responde solo con un JSON, sin texto alrededor.
 
@@ -201,6 +217,110 @@ def _mime_archivo(blob: bytes, nombre: str, mime: str) -> str:
 
 def _pide_sodimac(*textos: str) -> bool:
     return "SODIMAC" in _plano(" ".join(str(texto or "") for texto in textos))
+
+
+def _es_consulta(pedido: str) -> bool:
+    """True si el usuario pregunta y no pide cambiar la cotización."""
+    texto = (pedido or "").strip()
+    if not texto:
+        return False
+    plano = _plano(texto)
+    cambios = (
+        "CAMBIA",
+        "ACTUALIZA",
+        "AGREGA",
+        "QUITA",
+        "ELIMINA",
+        "IMPUTA",
+        "BUSCA PRECIO",
+        "APLICA",
+    )
+    pregunta = "?" in texto or plano.startswith(
+        ("COMO ", "POR QUE ", "PORQUE ", "CUAL ", "DONDE ", "EXPLICA", "EXPLICAME", "DE DONDE ")
+    ) or "COMO LLEG" in plano or "DE DONDE SALE" in plano
+    if not pregunta:
+        return False
+    if any(cambio in plano for cambio in cambios) and not plano.startswith(
+        ("COMO", "POR QUE", "PORQUE", "CUAL", "DONDE", "EXPLICA")
+    ):
+        return False
+    return True
+
+
+def _numero_item_consulta(pedido: str, total: int) -> int | None:
+    texto = pedido or ""
+    hallado = re.search(r"\b(\d+)\.(\d+)\b", texto)
+    if hallado:
+        n = int(hallado.group(2))
+        if 1 <= n <= total:
+            return n
+    hallado = re.search(r"\bITEM\s+(\d+)\b", _plano(texto))
+    if hallado:
+        n = int(hallado.group(1))
+        if 1 <= n <= total:
+            return n
+    return None
+
+
+def _respuesta_desde_item(previo: dict, pedido: str) -> str:
+    items = [item for item in (previo.get("items") or []) if isinstance(item, dict)]
+    n = _numero_item_consulta(pedido, len(items))
+    if not n:
+        return ""
+    item = items[n - 1]
+    desc = str(item.get("descripcion") or "").strip()
+    unidad = str(item.get("unidad") or "").strip()
+    precio = item.get("precio_unitario")
+    obs = str(item.get("obs") or "").strip()
+    partes = [f"Ítem {n}: {desc}."]
+    if precio not in (None, ""):
+        partes.append(f"Precio unitario {precio} por {unidad or 'unidad'}.")
+    if obs:
+        partes.append(obs)
+    else:
+        partes.append("En la cotización no quedó anotada la cuenta de ese precio.")
+    return " ".join(partes)
+
+
+def _responder_consulta(clave: str, previo: dict, pedido: str) -> str:
+    items = []
+    for indice, item in enumerate(previo.get("items") or [], 1):
+        if not isinstance(item, dict):
+            continue
+        items.append(
+            {
+                "item": indice,
+                "descripcion": item.get("descripcion"),
+                "unidad": item.get("unidad"),
+                "cantidad": item.get("cantidad"),
+                "precio_unitario": item.get("precio_unitario"),
+                "obs": item.get("obs"),
+            }
+        )
+    pedido_modelo = (
+        "Cotización actual:\n"
+        + json.dumps(
+            {
+                "titulo": previo.get("titulo"),
+                "items": items,
+                "aviso": previo.get("aviso"),
+            },
+            ensure_ascii=False,
+        )
+        + "\n\nPregunta:\n"
+        + pedido
+    )
+    try:
+        crudo = _llamar_gemini(clave, pedido_modelo, [], prompt=PROMPT_CONSULTA)
+        respuesta = str(crudo.get("respuesta") or "").strip()
+    except Exception:
+        respuesta = ""
+    if respuesta and not _plano(respuesta).startswith("ACTUALICE"):
+        return respuesta
+    respaldo = _respuesta_desde_item(previo, pedido)
+    if respaldo:
+        return respaldo
+    raise RuntimeError("No se pudo responder la consulta. El texto se conservó: vuelva a enviarla.")
 
 
 def _precio_publicado(producto: dict) -> tuple[float | None, str]:
@@ -652,6 +772,19 @@ def armar_desde_pedido(db) -> dict:
             return {"ok": False, "msg": "Escriba qué quiere corregir o adjunte otro documento."}
     elif not pedido and not archivos:
         return {"ok": False, "msg": "Escriba el pedido o adjunte hasta 5 documentos."}
+    if previo and pedido and not archivos_nuevos and _es_consulta(pedido):
+        try:
+            respuesta = _responder_consulta(clave, previo, pedido)
+        except Exception as exc:
+            return {"ok": False, "msg": str(exc) or "No se pudo responder la consulta."}
+        data = dict(previo)
+        mensajes = list(data.get("mensajes") or [])
+        mensajes.append({"rol": "usuario", "texto": pedido, "documentos": []})
+        mensajes.append({"rol": "ia", "texto": respuesta, "documentos": []})
+        data["mensajes"] = mensajes[-20:]
+        data["texto_pendiente"] = ""
+        guardar_borrador(data, db)
+        return {"ok": True, "msg": "", "consulta": True}
     try:
         cliente_elegido = int(request.form.get("cliente_id") or 0) or None
     except (TypeError, ValueError):
@@ -1093,7 +1226,10 @@ def register_cotizacion_ia_routes(app, login_required):
                 flash(result.get("msg") or "No se pudo armar la cotización.", "danger")
                 return redirect(url_for("cotizacion_ia"))
             db.close()
-            flash("La IA actualizó la cotización. Puede seguir conversando o revisarla antes de guardar.", "ok")
+            if result.get("consulta"):
+                flash("La IA respondió la consulta. La cotización no se modificó.", "ok")
+            else:
+                flash("La IA actualizó la cotización. Puede seguir conversando o revisarla antes de guardar.", "ok")
             return redirect(url_for("cotizacion_ia"))
         ctx = contexto_pagina(db)
         borrador = tomar_borrador(db)
