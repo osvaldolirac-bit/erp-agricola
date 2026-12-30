@@ -129,7 +129,9 @@ def gather_dashboard(email: str, rol: str) -> dict:
             else "ERP DEMO AGRÍCOLA"
         )
 
-        return {
+        from demo_web.services.widget_prueba import contexto_widget_prueba
+
+        ctx = {
             "alerta_rrhh": alerta_rrhh,
             "indicadores": ind,
             "kpis": kpis,
@@ -137,5 +139,7 @@ def gather_dashboard(email: str, rol: str) -> dict:
             "pagos_mes": pagos_mes,
             "dash_title": dash_title,
         }
+        ctx.update(contexto_widget_prueba(conn, email, rol))
+        return ctx
     finally:
         conn.close()

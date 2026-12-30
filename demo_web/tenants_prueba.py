@@ -53,6 +53,16 @@ def es_slug_prueba(slug: str | None) -> bool:
     return str(slug or "").strip().lower().startswith("prueba-")
 
 
+def fecha_expira_de_slug(slug: str | None) -> str:
+    wanted = str(slug or "").strip().lower()
+    if not wanted:
+        return ""
+    row = _leer_registro().get(wanted)
+    if not isinstance(row, dict):
+        return ""
+    return str(row.get("fecha_expira") or "").strip()
+
+
 def _leer_registro() -> dict[str, Any]:
     path = registro_path()
     try:

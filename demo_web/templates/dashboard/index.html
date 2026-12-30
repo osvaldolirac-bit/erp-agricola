@@ -8,11 +8,21 @@
   </div>
   {% endif %}
 
-  <div class="dash-enc-simple mb-3">
-    <hr class="dash-hr">
-    <h1 class="dash-main-title">{{ dash_title|default('Dashboard') }}</h1>
-    <p class="dash-subtitle">Resumen operativo{% if erp_app == 'concepcion' %} — Soc. Agrícola La Concepción{% endif %}</p>
-    <span class="modulo-badge">DASHBOARD</span>
+  <div class="dash-enc-con-widget mb-3">
+    <div class="dash-enc-simple">
+      <hr class="dash-hr">
+      <h1 class="dash-main-title">{{ dash_title|default('Dashboard') }}</h1>
+      <p class="dash-subtitle">Resumen operativo{% if erp_app == 'concepcion' %} — Soc. Agrícola La Concepción{% endif %}</p>
+      <span class="modulo-badge">DASHBOARD</span>
+    </div>
+    {% if prueba_widget %}
+    <div class="clima-widget-compact{% if prueba_widget.alerta %} clima-widget-alerta{% endif %}" title="Periodo de prueba">
+      <div class="clima-widget-kicker">⏳ Periodo de prueba</div>
+      <div class="clima-widget-valor">{{ prueba_widget.valor }}</div>
+      <div class="clima-widget-label">{{ prueba_widget.etiqueta }}</div>
+      <div class="clima-widget-meta">{{ prueba_widget.meta }}</div>
+    </div>
+    {% endif %}
   </div>
 
   {% if alerta_rrhh %}
