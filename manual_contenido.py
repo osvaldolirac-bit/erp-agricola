@@ -6,6 +6,7 @@ GUIA_RAPIDA_HTML = """
 <tr><th>Quiero...</th><th>Ir a...</th></tr>
 <tr><td>Ver resumen general</td><td>Dashboard</td></tr>
 <tr><td>Comprar insumo / agroquímico (bodega)</td><td>Compras → INGRESO → casilla Agroquímicos</td></tr>
+<tr><td>Registrar una compra desde el celular</td><td>Compras → Compra Link (enlace personal). Un administrador la autoriza en Compras</td></tr>
 <tr><td>Registrar gasto operacional a cuarteles</td><td>Compras → INGRESO → Gastos operacionales (tipo de gasto + cuarteles)</td></tr>
 <tr><td>Registrar factura de petróleo</td><td>Compras → INGRESO → casilla Compra de petróleo</td></tr>
 <tr><td>Imprimir planilla física del estanque</td><td>Petróleo → Planilla maestra</td></tr>
@@ -25,6 +26,9 @@ GUIA_RAPIDA_HTML = """
 <tr><td>Detalle de un cuartel</td><td>Costos → Temporada → subpestaña del cuartel</td></tr>
 <tr><td>Ver planes y cupos de usuarios (demo)</td><td>Planes</td></tr>
 <tr><td>Cargar presupuesto o kg estimados</td><td>Administración → Ppto y producción (administrador)</td></tr>
+<tr><td>Crear, renombrar o eliminar un centro de costo (demo y prueba)</td><td>Administración → Ppto y producción</td></tr>
+<tr><td>Guardar la clave para leer documentos</td><td>Administración → API</td></tr>
+<tr><td>Pedir una prueba con base propia</td><td>Pantalla de acceso del ERP Agrícola → solicitar prueba</td></tr>
 <tr><td>Gestionar usuarios y permisos</td><td>Administración → Usuarios y perfiles (solo administrador)</td></tr>
 <tr><td>Reportar un problema del sistema</td><td>Soporte → Nuevo ticket</td></tr>
 <tr><td>Consultar este manual</td><td>Manual</td></tr>
@@ -32,6 +36,7 @@ GUIA_RAPIDA_HTML = """
 <h3>Reglas clave</h3>
 <ul>
 <li>Producto <b>nuevo con factura</b> → Compras → INGRESO → Agroquímicos, nunca Bodega stock inicial.</li>
+<li><b>Compra Link</b> lee la foto o el PDF en el celular y deja la compra <b>pendiente</b> hasta que un administrador la autoriza en Compras. El historial indica si el documento entró por Compra Link y qué usuario lo registró.</li>
 <li><b>Compra de petróleo</b> → casilla dedicada en Compras → INGRESO (carga el estanque al guardar; no hay pestaña Carga aparte).</li>
 <li><b>Salida Link</b> registra en terreno y queda <b>pendiente</b> hasta autorización; al autorizar se imputa al estanque y a <b>Costos</b> (revise allí el detalle por cuartel).</li>
 <li><b>Riego Link</b> mismo esquema: pendiente → autorizar → historial e imputación a CC (con fertilizante opcional desde bodega).</li>
@@ -78,6 +83,7 @@ MANUAL_COMPLETO_HTML = """
 <tr><td><b>Certificación GlobalGAP</b></td><td>Igual que en producción: GlobalGAP, Libro de Campo, Bodega (PPPL), Soporte y Manual.</td></tr>
 </table>
 <p>En demo <b>no existe</b> perfil lector ni modo solo lectura: la exportación PDF está habilitada para facilitar la prueba del sistema.</p>
+<p>Quien pide una prueba recibe un <b>tenant propio</b>, con su base, y no entra a los datos ficticios compartidos del DEMO. El correo de alta lleva la clave solo a esa persona; el administrador recibe un aviso de creación y de cada ingreso nuevo, sin la clave. En esa prueba el menú <b>Planes</b> abre el detalle de packs. La vigencia es de 30 días.</p>
 <hr>
 
 <h2>2. Módulos operativos</h2>
@@ -121,8 +127,17 @@ MANUAL_COMPLETO_HTML = """
 <li><b>Gastos operacionales</b> (sin casillas anteriores): imputación a uno o más cuarteles, con <b>tipo de gasto</b> para la matriz de Costos, monto bruto e indicador IVA (Imputar bruto SI/NO).</li>
 </ul>
 <p>Campos comunes: proveedor, N° documento (o folio interno autogenerado), razón social, fechas. Tras guardar exitosamente, el formulario se reinicia para ingresar otro movimiento.</p>
+<h4>Compra Link</h4>
+<ul>
+<li>El enlace personal se abre en el celular, igual que Salida Link o el link de riego. Pide la clave la primera vez y después abre la cámara.</li>
+<li>Lee boleta, factura o guía (foto o PDF). Si el producto se parece a uno ya existente, pregunta si es el mismo; si no hay coincidencia, consulta antes de crearlo.</li>
+<li>La compra queda <b>pendiente</b>. Un administrador la autoriza o rechaza en Compras. Al autorizar se imputa con las mismas reglas de Ingreso: agroquímico a bodega, petróleo al estanque o gasto a cuarteles.</li>
+<li>Al guardar, el botón queda bloqueado para no registrar dos veces el mismo documento.</li>
+<li>El menú Compras muestra un aviso cuando hay documentos por autorizar. Llega un correo al crear el registro y otro cuando el administrador lo autoriza.</li>
+<li>La clave para leer documentos se guarda en <b>Administración → API</b>. No se muestra completa después de guardarla.</li>
+</ul>
 <h4>HISTORIAL</h4>
-<p>Búsqueda por texto y rango de fechas. Columna <b>TIPO GASTO CC</b> muestra la clasificación para Costos. El administrador puede <b>Corregir / eliminar</b> facturas desde el panel al final del historial.</p>
+<p>Búsqueda por texto y rango de fechas. Columna <b>TIPO GASTO CC</b> muestra la clasificación para Costos. La columna <b>Compra Link</b> indica si el documento se imputó por ese enlace y qué usuario lo registró. El administrador puede <b>Corregir / eliminar</b> facturas desde el panel al final del historial.</p>
 
 <h3>Tesorería</h3>
 <p>Deudas pendientes, deuda por proveedor, historial de pagos. Marcar pagado con método (transferencia, efectivo, cheque). PDF de pendientes con tipografía legible.</p>
@@ -188,7 +203,8 @@ MANUAL_COMPLETO_HTML = """
 <li><b>Módulos operador</b> — qué menú ve cada operador o lector</li>
 <li><b>Familias producto</b>, <b>Maestra maquinaria</b>, <b>Maestra proveedores</b></li>
 <li><b>Prorrateo CC</b> — % de RRHH de la casa por cuartel y <b>superficie (ha)</b> por CC (usada en Riego para m³ y balance NPK/ha)</li>
-<li><b>Ppto y producción</b> — presupuesto ($) y kg estimados por cuartel y temporada</li>
+<li><b>Ppto y producción</b> — presupuesto ($) y kg estimados por cuartel y temporada. En el DEMO y en cada tenant de prueba el administrador también puede <b>crear</b>, <b>renombrar</b> y <b>eliminar</b> centros de costo. El renombre actualiza los movimientos ya cargados. No se elimina un centro con registros operativos, y debe quedar al menos uno.</li>
+<li><b>API</b> — clave para que Compra Link lea boletas y facturas</li>
 <li><b>Respaldo datos</b> — envío programado de copia de la base de datos por correo</li>
 </ul>
 <h4>Demo — separación de poderes</h4>
@@ -196,6 +212,7 @@ MANUAL_COMPLETO_HTML = """
 <li><b>Super administrador:</b> todo lo anterior en el entorno demo + pestaña <b>Plataforma demo</b> (re-seed, mantenimiento, usuarios permanentes).</li>
 <li><b>Administrador de campo:</b> maestras, presupuesto y módulos operador únicamente. Bitácora, usuarios y respaldo quedan reservados a la plataforma / inducción del cliente.</li>
 <li>Usuarios invitados en demo tienen <b>30 días</b> de vigencia; el super administrador gestiona cuentas permanentes.</li>
+<li>Cada solicitud de prueba crea un tenant exclusivo. El DEMO compartido sigue con los datos ficticios. En la prueba, Administración → Ppto y producción permite armar los centros de costo de ese campo.</li>
 </ul>
 <hr>
 
@@ -217,6 +234,8 @@ MANUAL_COMPLETO_HTML = """
 <tr><td>Cuenta corriente contratista</td><td>Libro mayor de trabajos (debe) y pagos (haber) con saldo</td></tr>
 <tr><td>Planilla maestra petróleo</td><td>Formato impreso para anotar salidas físicas del estanque</td></tr>
 <tr><td>Salida Link</td><td>Registro móvil de retiro de combustible; requiere autorización del administrador; imputación visible en Costos</td></tr>
+<tr><td>Compra Link</td><td>Registro móvil de una compra con foto o PDF; queda pendiente hasta que un administrador la autoriza en Compras</td></tr>
+<tr><td>Tenant de prueba</td><td>Base exclusiva de quien pide la prueba Agrícola, separada del DEMO compartido</td></tr>
 <tr><td>Balance NPK riego</td><td>kg de N, P₂O₅ y K₂O aplicados por fertirriego, expresados por hectárea (prorrateo CC)</td></tr>
 <tr><td>Consola Master</td><td>Panel web de plataforma (8507) para usuarios, módulos, prorrateo y respaldos por tenant LC/DEMO</td></tr>
 <tr><td>Asiento</td><td>Usuario Operador o Lector incluido en el plan (además del Administrador)</td></tr>
@@ -227,6 +246,8 @@ MANUAL_COMPLETO_HTML = """
 <p><b>Certificación — inicio de temporada:</b> GlobalGAP → PPPL → Documentos → Autoevaluación</p>
 <p><b>Aplicación fitosanitaria:</b> Verificar PPPL → Libro de Campo → registrar con lote y operador certificado</p>
 <p><b>Compra insumo:</b> Compras → INGRESO → Agroquímicos → autorizar en PPPL si es fitosanitario</p>
+<p><b>Compra desde el celular:</b> Compra Link → foto o PDF → administrador autoriza en Compras → revisar historial y Costos</p>
+<p><b>Centros de costo en demo o prueba:</b> Administración → Ppto y producción → crear, renombrar o eliminar → cargar presupuesto y kg</p>
 <p><b>Compra petróleo:</b> Compras → casilla petróleo (carga estanque) → salidas Salida Link o Salida manual → Admin autoriza link → revisar Costos</p>
 <p><b>Salida Link en terreno:</b> Enlace personal → litros, cuartel link, maquinaria → Admin autoriza en Petróleo → Salida Link → ver imputación en bitácora y detalle en Costos</p>
 <p><b>Riego con fertilizante:</b> Bodega con productos FERTILIZANTE → Riego manual o Link → autorizar si es link → Historial (m³ + NPK kg/ha por CC)</p>
@@ -247,9 +268,11 @@ MANUAL_COMPLETO_HTML = """
 <tr><td>m³ riego incorrecto</td><td>Revise superficie (ha) en Consola Master → Prorrateo CC</td></tr>
 <tr><td>No aparece mi enlace de petróleo</td><td>RRHH → Personal: marcar autorizado salida petróleo</td></tr>
 <tr><td>Costos sin presupuesto</td><td>Administración → Ppto y producción</td></tr>
+<tr><td>No puedo borrar un centro de costo</td><td>Tiene movimientos cargados. Renómbrelo o deje esos registros en otro centro</td></tr>
+<tr><td>Compra Link no lee el documento</td><td>Administración → API: guardar la clave. La foto debe verse completa y nítida</td></tr>
 <tr><td>Error o falla del ERP</td><td>Soporte → Nuevo ticket</td></tr>
 </table>
-<p class="footer"><i>ERP Agrícola — Manual de usuario v1.6</i></p>
+<p class="footer"><i>ERP Agrícola — Manual de usuario v1.7</i></p>
 """
 
 GUIA_RAPIDA_CERT_HTML = """

@@ -94,6 +94,10 @@ def _load_module(erp_app: str) -> Any:
         import app_demo as erp  # noqa: WPS433
     patch_erp_module(erp, erp_app)
     _wrap_registrar_accion(erp)
+    if erp_app == "demo":
+        from demo_web.services.centros_demo import capturar_defaults_demo
+
+        capturar_defaults_demo(erp)
     return erp
 
 
@@ -117,6 +121,10 @@ def get_erp_module() -> Any:
             set_secrets_path(t["secrets"])
         except Exception:
             pass
+        if erp_app == "demo":
+            from demo_web.services.centros_demo import aplicar_centros_tenant
+
+            aplicar_centros_tenant(erp, t)
     return erp
 
 
@@ -131,6 +139,10 @@ def get_erp_module_for(slug: str) -> Any:
     erp = _erp_modules[erp_app]
     erp.NOMBRE_DB = t["db"]
     erp.SECRETS_PATH = t["secrets"]
+    if erp_app == "demo":
+        from demo_web.services.centros_demo import aplicar_centros_tenant
+
+        aplicar_centros_tenant(erp, t)
     return erp
 
 
