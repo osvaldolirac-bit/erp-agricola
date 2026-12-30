@@ -115,6 +115,26 @@ def login_required(view: Callable):
     return wrapped
 
 
+def tenant_demo_con_soporte(tenant_slug: str | None) -> bool:
+    slug = (tenant_slug or "").strip().lower()
+    return slug == "demo" or slug.startswith("prueba-")
+
+
+def ajustar_menu_tenant(opts: dict, tenant_slug: str | None, rol: str | None) -> dict:
+    """LC no lleva Soporte. Los tenant demo y de prueba sí, también los próximos."""
+    slug = (tenant_slug or "").strip().lower()
+    menu = dict(opts or {})
+    if slug == "concepcion":
+        menu = {lbl: key for lbl, key in menu.items() if key != "Soporte"}
+        if str(rol or "").strip() in ("admin", "super_admin", "admin_cliente"):
+            if "Administracion" not in menu.values():
+                menu["⚙️ ADMINISTRACIÓN"] = "Administracion"
+        return menu
+    if tenant_demo_con_soporte(slug) and "Soporte" not in menu.values():
+        menu["🎫 SOPORTE"] = "Soporte"
+    return menu
+
+
 def module_required(module_key: str):
     def deco(view: Callable):
         @wraps(view)
@@ -132,6 +152,10 @@ def module_required(module_key: str):
                 # Menú GlobalGAP se arma en build_menu(); app_demo no incluye Soporte en opts.
                 if module_key not in {"GlobalGAP", "Soporte", "Manual"}:
                     abort(403)
+                return view(*args, **kwargs)
+            if module_key == "Soporte" and tenant_slug == "concepcion":
+                abort(404)
+            if module_key == "Soporte" and tenant_demo_con_soporte(tenant_slug):
                 return view(*args, **kwargs)
             if not demo.puede_acceder_modulo(module_key):
                 abort(403)
@@ -192,9 +216,10 @@ def build_menu(user_email: str, rol: str) -> list[dict]:
         ]
         return items
 
+    slug = (session.get("tenant_slug") or "").strip().lower()
     demo = get_demo_module()
     bind_user_session(user_email, rol)
-    opts = demo.construir_menu_usuario(user_email, rol)
+    opts = ajustar_menu_tenant(demo.construir_menu_usuario(user_email, rol), slug, rol)
     conn = demo.conectar_db()
     try:
         try:

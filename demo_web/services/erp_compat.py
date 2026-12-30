@@ -24,6 +24,11 @@ def patch_erp_module(erp, app_name: str) -> None:
 
         def normalizar_rol_usuario(rol, email=None):
             r = (rol or "operador").strip()
+            # La restauración dejó super_admin / admin_cliente en LC.
+            # Ese ERP solo reconoce admin; si no se traduce, la sesión cae a operador,
+            # desaparece Administración y aparece Soporte.
+            if r in ("super_admin", "admin_cliente"):
+                return "admin"
             return r if r in erp.ROLES_USUARIO else "operador"
 
         erp.normalizar_rol_usuario = normalizar_rol_usuario
