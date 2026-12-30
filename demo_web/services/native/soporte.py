@@ -109,16 +109,10 @@ def gather_soporte(user_email: str, user_rol: str) -> dict:
     conn = demo.conectar_db()
     try:
         migrar_tickets_soporte(conn, solo_lectura=demo.es_solo_lectura())
-        # Inbox/respuesta se gestiona en Super Consola (Master).
-        if demo.es_admin():
-            return {
-                "es_admin": True,
-                "master_soporte_url": MASTER_SOPORTE_URL,
-                "n_pendientes": 0,
-                "tickets_pendientes": [],
-                "tickets_historial": [],
-                "statuses": [],
-            }
+        # El administrador del tenant también consulta. La respuesta se hace en la consola.
+        mostrar_enlace_consola = bool(
+            getattr(demo, "es_super_admin", lambda: False)()
+        )
 
         sec = request.args.get("sec", "nuevo")
         if sec not in {k for k, _ in SECCIONES_USER}:
@@ -134,6 +128,8 @@ def gather_soporte(user_email: str, user_rol: str) -> dict:
 
         return {
             "es_admin": False,
+            "mostrar_enlace_consola": mostrar_enlace_consola,
+            "master_soporte_url": MASTER_SOPORTE_URL,
             "secciones": SECCIONES_USER,
             "sec_activa": sec,
             "mis_tickets": mis,
@@ -163,12 +159,6 @@ def view(user_email: str, user_rol: str):
             if action == "crear":
                 if demo.es_solo_lectura():
                     flash("Modo solo lectura: no puede crear tickets.", "warning")
-                    return redirect(url_for("modules.soporte"))
-                if demo.es_admin():
-                    flash(
-                        "Como administrador, gestione y responda tickets en la Super Consola.",
-                        "warning",
-                    )
                     return redirect(url_for("modules.soporte"))
                 result = _crear_ticket(demo, conn, user_email)
                 flash(result["msg"], "success" if result["ok"] else "danger")

@@ -11,14 +11,13 @@
     <button class="btn btn-outline-primary d-lg-none" data-bs-toggle="offcanvas" data-bs-target="#demoMenu">Menú</button>
   </div>
 
-  {% if es_admin %}
+  {% if mostrar_enlace_consola %}
   <div class="alert alert-info">
-    <strong>La bandeja de tickets se gestiona en la Super Consola.</strong><br>
-    Responda a todos los clientes desde
+    Las respuestas a los clientes se hacen en
     <a href="{{ master_soporte_url }}" target="_blank" rel="noopener">ERP Master → Soporte</a>.
-    Este módulo ya no muestra el inbox en el ERP.
+    Desde aquí también puede enviar una consulta.
   </div>
-  {% else %}
+  {% endif %}
   {{ nav_modulo('modules.soporte', secciones, sec_activa) }}
 
   {% if sec_activa == 'nuevo' %}
@@ -78,7 +77,6 @@
   {% endif %}
   {% else %}
   <div class="alert alert-info">No hay tickets registrados.</div>
-  {% endif %}
   {% endif %}
   {% endif %}
 </div>
