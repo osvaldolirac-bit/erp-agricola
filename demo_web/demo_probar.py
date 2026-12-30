@@ -55,6 +55,17 @@ def hash_password(password: str) -> str:
     return hashlib.sha256(str(password).encode("utf-8")).hexdigest()
 
 
+def dias_restantes_prueba(fecha_expira: str | None, ref: date | None = None) -> int | None:
+    raw = str(fecha_expira or "").strip()
+    if not raw:
+        return None
+    try:
+        fexp = date.fromisoformat(raw[:10])
+    except ValueError:
+        return None
+    return (fexp - (ref or hoy_chile())).days
+
+
 def usuario_prueba_vigente(fecha_expira: str | None) -> bool:
     raw = str(fecha_expira or "").strip()
     if not raw:

@@ -1209,12 +1209,62 @@ body.demo-body .dataTables_wrapper .dataTables_paginate {
   box-shadow: 0 6px 16px rgba(21, 101, 192, 0.1);
 }
 
+.dash-enc-con-widget {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 1rem;
+}
+
+.dash-enc-con-widget .dash-enc-simple {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.clima-widget-valor {
+  font-size: 2rem;
+  font-weight: 800;
+  color: #4a148c;
+  line-height: 1;
+}
+
+.clima-widget-label {
+  font-size: 0.76rem;
+  color: #6a1b9a;
+  margin-top: 0.12rem;
+}
+
 .clima-widget-kicker {
   font-size: 0.78rem;
   font-weight: 700;
   color: #6a1b9a;
   letter-spacing: 0.01em;
   margin-bottom: 0.15rem;
+}
+
+.clima-widget-alerta {
+  background: linear-gradient(135deg, #fff3e0 0%, #ffe0b2 100%);
+  border-color: #ffb74d;
+  box-shadow: 0 6px 16px rgba(230, 81, 0, 0.12);
+}
+
+.clima-widget-alerta .clima-widget-kicker,
+.clima-widget-alerta .clima-widget-valor,
+.clima-widget-alerta .clima-widget-label {
+  color: #e65100;
+}
+
+@media (max-width: 767px) {
+  .dash-enc-con-widget {
+    flex-direction: column;
+  }
+
+  .dash-enc-con-widget .clima-widget-compact {
+    margin-left: 0;
+    width: 100%;
+    max-width: none;
+    text-align: left;
+  }
 }
 
 .clima-widget-meta {
