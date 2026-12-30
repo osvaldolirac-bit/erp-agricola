@@ -22,6 +22,40 @@ elif (_REPO_ROOT / "app_demo.py").exists() or (_REPO_ROOT / "app_concepcion.py")
 
 _erp_modules: dict[str, Any] = {}
 
+# Bases de operación real. El módulo demo (seed, invitaciones, GlobalGAP)
+# nunca debe abrirlas: un fallback a La Concepción fuera de request
+# reescribía app_demo.NOMBRE_DB y vaciaba la base productiva.
+_DB_OPERATIVAS_FIJAS = (
+    "/root/erp_concepcion_v6.db",
+    "/root/espino/erp_espino.db",
+)
+
+
+def rutas_db_operativas() -> set[str]:
+    rutas = {os.path.abspath(p) for p in _DB_OPERATIVAS_FIJAS}
+    for slug in ("concepcion", "espino"):
+        t = TENANTS.get(slug)
+        if t and t.get("db"):
+            rutas.add(os.path.abspath(str(t["db"])))
+    for env_name in ("ERP_LC_DB", "ERP_ESPINO_DB"):
+        val = (os.environ.get(env_name) or "").strip()
+        if val:
+            rutas.add(os.path.abspath(val))
+    return rutas
+
+
+def es_db_operativa(path: str | None) -> bool:
+    if not path:
+        return False
+    return os.path.abspath(str(path)) in rutas_db_operativas()
+
+
+def assert_demo_no_abre_db_operativa(erp_app: str | None, db_path: str | None) -> None:
+    if str(erp_app or "") == "demo" and es_db_operativa(db_path):
+        raise RuntimeError(
+            "Bloqueado: el módulo demo no puede abrir la base de La Concepción ni de El Espino"
+        )
+
 
 def _request_tenant_slug() -> str:
     try:
@@ -94,7 +128,25 @@ def _load_module(erp_app: str) -> Any:
         import app_demo as erp  # noqa: WPS433
     patch_erp_module(erp, erp_app)
     _wrap_registrar_accion(erp)
+    if erp_app != "concepcion":
+        _wrap_conectar_db_demo(erp)
     return erp
+
+
+def _wrap_conectar_db_demo(erp: Any) -> None:
+    """Impide que app_demo abra una base operativa aunque NOMBRE_DB se haya cruzado."""
+    if getattr(erp, "_conectar_db_demo_guard", False):
+        return
+    original = getattr(erp, "conectar_db", None)
+    if not callable(original):
+        return
+
+    def conectar_db(*args, **kwargs):  # noqa: ANN001
+        assert_demo_no_abre_db_operativa("demo", getattr(erp, "NOMBRE_DB", ""))
+        return original(*args, **kwargs)
+
+    erp.conectar_db = conectar_db
+    erp._conectar_db_demo_guard = True
 
 
 def get_erp_module() -> Any:
@@ -104,6 +156,7 @@ def get_erp_module() -> Any:
         _erp_modules[erp_app] = _load_module(erp_app)
     erp = _erp_modules[erp_app]
     if t:
+        assert_demo_no_abre_db_operativa(erp_app, t.get("db"))
         erp.NOMBRE_DB = t["db"]
         erp.SECRETS_PATH = t["secrets"]
         os.environ["ERP_DB"] = t["db"]
@@ -129,6 +182,7 @@ def get_erp_module_for(slug: str) -> Any:
     if erp_app not in _erp_modules:
         _erp_modules[erp_app] = _load_module(erp_app)
     erp = _erp_modules[erp_app]
+    assert_demo_no_abre_db_operativa(erp_app, t.get("db"))
     erp.NOMBRE_DB = t["db"]
     erp.SECRETS_PATH = t["secrets"]
     return erp
@@ -155,12 +209,17 @@ def invalidate_erp_module() -> None:
 
 def init_erp_db() -> None:
     for t in list_tenants():
+        if t.get("erp_app") != "demo":
+            continue
+        if es_db_operativa(t.get("db")):
+            continue
         erp = get_erp_module_for(t["slug"])
-        if t["erp_app"] == "demo":
-            try:
-                erp.inicializar_db()
-            except Exception:
-                pass
+        if es_db_operativa(getattr(erp, "NOMBRE_DB", "")):
+            continue
+        try:
+            erp.inicializar_db()
+        except Exception:
+            pass
 
 
 def bind_user_session(email: str, rol: str, **extra: Any) -> Any:
