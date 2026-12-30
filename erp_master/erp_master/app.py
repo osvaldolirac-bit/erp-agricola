@@ -80,8 +80,25 @@ def super_admin_required(view):
     return wrapped
 
 
+def _tenants_prueba() -> list[dict]:
+    try:
+        from erp_master.tenants_prueba import tenants_prueba_consola
+
+        return tenants_prueba_consola()
+    except Exception:
+        return []
+
+
+def _tenants(app: Flask) -> list[dict]:
+    return list(app.config["TENANTS"]) + _tenants_prueba()
+
+
+def _admin_tenants(app: Flask) -> list[dict]:
+    return list(app.config["ADMIN_TENANTS"]) + _tenants_prueba()
+
+
 def _admin_tenant_map(app: Flask) -> dict:
-    return {t["slug"]: t for t in app.config["ADMIN_TENANTS"]}
+    return {t["slug"]: t for t in _admin_tenants(app)}
 
 
 def _get_admin_tenant(app: Flask, slug: str) -> dict | None:
@@ -191,7 +208,7 @@ def create_app(config_object: type = Config) -> Flask:
     def home():
         admin_map = _admin_tenant_map(app)
         tenants_view = []
-        for t in app.config["TENANTS"]:
+        for t in _tenants(app):
             item = dict(t)
             item["adminable"] = t["slug"] in admin_map
             item["can_manage"] = item["adminable"] and _can_manage_tenant(t["slug"])
@@ -206,7 +223,7 @@ def create_app(config_object: type = Config) -> Flask:
     def toggle_mantenimiento(slug: str):
         user = _session_user()
         admin_map = _admin_tenant_map(app)
-        known = {t["slug"] for t in app.config["TENANTS"]}
+        known = {t["slug"] for t in _tenants(app)}
         if slug not in known:
             return redirect(url_for("home"))
         if not (user["is_super"] or (slug in admin_map and _can_manage_tenant(slug))):
@@ -225,7 +242,7 @@ def create_app(config_object: type = Config) -> Flask:
     @login_required
     def entrar_erp(slug: str):
         """Abre el ERP autenticado y va directo al dashboard."""
-        tenants = {t["slug"]: t for t in app.config["TENANTS"]}
+        tenants = {t["slug"]: t for t in _tenants(app)}
         tenant = tenants.get(slug)
         if not tenant or not tenant.get("url_dashboard"):
             return redirect(url_for("home"))
@@ -294,7 +311,7 @@ def create_app(config_object: type = Config) -> Flask:
         return render_template(
             "consola_usuarios.html",
             users=list_master_users(),
-            admin_tenants=app.config["ADMIN_TENANTS"],
+            admin_tenants=_admin_tenants(app),
             msg=msg,
             msg_type=msg_type,
         )
@@ -394,7 +411,7 @@ def create_app(config_object: type = Config) -> Flask:
 
         operadores = [u for u in users if u.get("es_operador")]
         manage_tenants = [
-            t for t in app.config["ADMIN_TENANTS"] if _can_manage_tenant(t["slug"])
+            t for t in _admin_tenants(app) if _can_manage_tenant(t["slug"])
         ]
 
         return render_template(
@@ -530,6 +547,8 @@ def _handle_admin_action(tenant: dict, action: str, master_email: str) -> tuple[
         )
 
     if action == "reseed_demo":
+        if str(tenant.get("slug") or "").startswith("prueba-"):
+            return False, "El re-seed no aplica a un tenant de prueba."
         if kind != "demo":
             return False, "Re-seed solo aplica al DEMO."
         if request.form.get("confirm") != "1":
