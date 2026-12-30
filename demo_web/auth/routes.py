@@ -140,6 +140,13 @@ def _find_login_matches(email: str, password: str) -> list[dict]:
             continue
     if any(str(m.get("slug") or "").startswith("prueba-") for m in matches):
         matches = [m for m in matches if m.get("slug") != "demo"]
+    from demo_web.auth.tenant_access import tenant_visible_en_cambio
+
+    matches = [
+        m
+        for m in matches
+        if tenant_visible_en_cambio(email, str(m.get("slug") or ""))
+    ]
     return matches
 
 
