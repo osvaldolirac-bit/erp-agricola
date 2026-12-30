@@ -98,7 +98,26 @@ def _load_module(erp_app: str) -> Any:
         from demo_web.services.centros_demo import capturar_defaults_demo
 
         capturar_defaults_demo(erp)
+        _wrap_conectar_db_demo(erp)
     return erp
+
+
+def _wrap_conectar_db_demo(erp: Any) -> None:
+    """El demo comparte módulo entre tenants. Nunca puede abrir una base operativa."""
+    if getattr(erp, "_conectar_db_demo_guard", False):
+        return
+    original = getattr(erp, "conectar_db", None)
+    if not callable(original):
+        return
+
+    def conectar_db(*args, **kwargs):  # noqa: ANN001
+        from demo_web.services.db_isolation import assert_ruta_demo_segura
+
+        assert_ruta_demo_segura(getattr(erp, "NOMBRE_DB", ""), accion="abrir base demo")
+        return original(*args, **kwargs)
+
+    erp.conectar_db = conectar_db
+    erp._conectar_db_demo_guard = True
 
 
 def get_erp_module() -> Any:
@@ -108,6 +127,10 @@ def get_erp_module() -> Any:
         _erp_modules[erp_app] = _load_module(erp_app)
     erp = _erp_modules[erp_app]
     if t:
+        if erp_app == "demo":
+            from demo_web.services.db_isolation import assert_ruta_demo_segura
+
+            assert_ruta_demo_segura(t.get("db"), accion="asignar base demo")
         erp.NOMBRE_DB = t["db"]
         erp.SECRETS_PATH = t["secrets"]
         os.environ["ERP_DB"] = t["db"]
@@ -137,6 +160,10 @@ def get_erp_module_for(slug: str) -> Any:
     if erp_app not in _erp_modules:
         _erp_modules[erp_app] = _load_module(erp_app)
     erp = _erp_modules[erp_app]
+    if erp_app == "demo":
+        from demo_web.services.db_isolation import assert_ruta_demo_segura
+
+        assert_ruta_demo_segura(t.get("db"), accion="asignar base demo")
     erp.NOMBRE_DB = t["db"]
     erp.SECRETS_PATH = t["secrets"]
     if erp_app == "demo":
@@ -166,13 +193,26 @@ def invalidate_erp_module() -> None:
 
 
 def init_erp_db() -> None:
+    from demo_web.services.db_isolation import (
+        assert_operativas_intactas,
+        es_db_operativa,
+        huellas_operativas,
+    )
+
+    antes = huellas_operativas()
     for t in list_tenants():
+        if t.get("erp_app") != "demo":
+            continue
+        if es_db_operativa(t.get("db")):
+            continue
         erp = get_erp_module_for(t["slug"])
-        if t["erp_app"] == "demo":
-            try:
-                erp.inicializar_db()
-            except Exception:
-                pass
+        if es_db_operativa(getattr(erp, "NOMBRE_DB", "")):
+            continue
+        try:
+            erp.inicializar_db()
+        except Exception:
+            pass
+    assert_operativas_intactas(antes, accion="inicializar demo")
 
 
 def bind_user_session(email: str, rol: str, **extra: Any) -> Any:
