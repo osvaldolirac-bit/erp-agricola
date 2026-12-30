@@ -17,6 +17,9 @@ def _crear_demo_origen(path: str) -> None:
     conn.execute("CREATE TABLE schema_meta (clave TEXT PRIMARY KEY, valor TEXT)")
     conn.execute("INSERT INTO schema_meta (clave, valor) VALUES ('demo_datos_v7', '1')")
     conn.execute(
+        "INSERT INTO schema_meta (clave, valor) VALUES ('gemini_api_key_compras', 'clave-demo-no-copiar')"
+    )
+    conn.execute(
         """CREATE TABLE usuarios (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             email TEXT UNIQUE,
@@ -66,12 +69,22 @@ class TenantPruebaAgricolaTest(unittest.TestCase):
             conn = sqlite3.connect(db_path)
             usuarios = conn.execute("SELECT email FROM usuarios").fetchall()
             facturas = conn.execute("SELECT COUNT(*) FROM facturas").fetchone()[0]
+            clave = conn.execute(
+                "SELECT valor FROM schema_meta WHERE clave='gemini_api_key_compras'"
+            ).fetchone()
             conn.close()
             self.assertEqual(usuarios, [(email,)])
             self.assertEqual(facturas, 0)
+            self.assertIsNone(clave)
 
             origen = sqlite3.connect(demo_db)
             self.assertEqual(origen.execute("SELECT COUNT(*) FROM facturas").fetchone()[0], 1)
+            self.assertEqual(
+                origen.execute(
+                    "SELECT valor FROM schema_meta WHERE clave='gemini_api_key_compras'"
+                ).fetchone(),
+                ("clave-demo-no-copiar",),
+            )
             self.assertEqual(
                 origen.execute("SELECT email FROM usuarios").fetchall(),
                 [("demo@erpmaster.cl",)],

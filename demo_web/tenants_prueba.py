@@ -168,6 +168,12 @@ def _base_limpia(origen: str, destino: str) -> None:
         for tabla in tablas:
             dst.execute(f'DELETE FROM "{tabla}"')
         dst.execute("PRAGMA foreign_keys=ON")
+        # schema_meta se conserva para las marcas de versión, pero la clave de
+        # Gemini del demo no debe quedar en el tenant de prueba.
+        dst.execute(
+            "DELETE FROM schema_meta WHERE clave=?",
+            ("gemini_api_key_compras",),
+        )
         dst.commit()
     finally:
         src.close()
