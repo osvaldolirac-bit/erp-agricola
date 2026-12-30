@@ -150,6 +150,10 @@ def _pruebas_activas(registro: dict[str, Any]) -> int:
 
 
 def _base_limpia(origen: str, destino: str) -> None:
+    from demo_web.services.db_isolation import assert_destino_prueba, assert_ruta_demo_segura
+
+    assert_ruta_demo_segura(origen, accion="copiar origen de prueba")
+    assert_destino_prueba(destino)
     src = sqlite3.connect(f"file:{origen}?mode=ro", uri=True)
     dst = sqlite3.connect(destino)
     try:
@@ -199,6 +203,16 @@ def crear_tenant_prueba(
     if not existente and _pruebas_activas(registro) >= MAX_PRUEBAS_ACTIVAS:
         return False, "Hay demasiadas pruebas activas. Intenta más tarde.", "", ""
 
+    from demo_web.services.db_isolation import (
+        assert_destino_prueba,
+        assert_operativas_intactas,
+        assert_ruta_demo_segura,
+        huellas_operativas,
+    )
+
+    assert_ruta_demo_segura(origen, accion="crear tenant de prueba")
+    assert_destino_prueba(db_path)
+    antes = huellas_operativas()
     creado_ahora = False
     try:
         if not os.path.isfile(db_path):
@@ -215,6 +229,7 @@ def crear_tenant_prueba(
         if not ok:
             if creado_ahora and os.path.isfile(db_path):
                 os.remove(db_path)
+            assert_operativas_intactas(antes, accion="crear tenant de prueba")
             return False, msg, "", ""
         asegurar_usuarios_consola(db_path, origen)
         registro[slug] = {
@@ -226,6 +241,7 @@ def crear_tenant_prueba(
             "creado": (existente or {}).get("creado") or datetime.now(timezone.utc).isoformat(),
         }
         _guardar_registro(registro)
+        assert_operativas_intactas(antes, accion="crear tenant de prueba")
         return True, "Usuario listo.", exp, db_path
     except Exception:
         if creado_ahora and os.path.isfile(db_path):
@@ -233,6 +249,10 @@ def crear_tenant_prueba(
                 os.remove(db_path)
             except Exception:
                 pass
+        try:
+            assert_operativas_intactas(antes, accion="crear tenant de prueba")
+        except Exception:
+            return False, "La creación se detuvo porque una base operativa cambió.", "", ""
         return False, "No se pudo crear el acceso. Intenta de nuevo.", "", ""
 
 
