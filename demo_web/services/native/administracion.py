@@ -344,6 +344,32 @@ def _gather_encargados(conn) -> dict:
     return {"encargados_rows": rows, "enc_edit_id": edit_id, "enc_edit": edit_item}
 
 
+def _tenant_slug_actual() -> str:
+    try:
+        from flask import g, has_request_context, session
+
+        if has_request_context():
+            slug = getattr(g, "tenant_slug", None) or session.get("tenant_slug")
+            if slug:
+                return str(slug).strip().lower()
+    except Exception:
+        pass
+    return ""
+
+
+def _puede_editar_centros(demo) -> bool:
+    from demo_web.services.centros_demo import tenant_edita_centros
+
+    if not tenant_edita_centros(_tenant_slug_actual()):
+        return False
+    if not demo.es_admin():
+        return False
+    solo = getattr(demo, "es_solo_lectura", None)
+    if callable(solo) and solo():
+        return False
+    return True
+
+
 def _gather_ppto(demo, conn) -> dict:
     temp_nombre, fi, ff = temporada_sel(demo, "temp")
     cuarteles = []
@@ -365,6 +391,8 @@ def _gather_ppto(demo, conn) -> dict:
         "temp_fi": fi.strftime("%d-%m-%Y"),
         "temp_ff": ff.strftime("%d-%m-%Y"),
         "ppto_cuarteles": cuarteles,
+        "cc_editable": _puede_editar_centros(demo),
+        "cc_lista": list(demo.CUARTELES_OFICIALES),
     }
 
 
@@ -729,6 +757,41 @@ def _post_guardar_metas(demo, conn) -> dict:
         demo._guardar_kg_estimado_temporada(conn, temp, cc, kg)
     demo.registrar_accion("METAS COSTOS", f"{temp}: {len(demo.CUARTELES_OFICIALES)} cuarteles")
     return {"ok": True, "msg": f"Metas guardadas para temporada {temp}."}
+
+
+def _post_centro_costo(demo, conn, action: str) -> dict:
+    from demo_web.services.centros_demo import (
+        aplicar_centros_tenant,
+        crear_centro,
+        eliminar_centro,
+        renombrar_centro,
+    )
+    from demo_web.services.erp_loader import current_tenant
+
+    if not _puede_editar_centros(demo):
+        return {"ok": False, "msg": "Solo el administrador del demo o de la prueba puede cambiar centros de costo."}
+    if action == "crear_cc":
+        result = crear_centro(conn, request.form.get("nombre") or "", demo)
+    elif action == "renombrar_cc":
+        result = renombrar_centro(
+            conn,
+            request.form.get("cc") or "",
+            request.form.get("nuevo_nombre") or "",
+            demo,
+        )
+    elif action == "eliminar_cc":
+        result = eliminar_centro(
+            conn,
+            request.form.get("cc") or "",
+            demo,
+            confirmado=request.form.get("confirm") == "1",
+        )
+    else:
+        return {"ok": False, "msg": "Acción no válida."}
+    if result.get("ok"):
+        aplicar_centros_tenant(demo, current_tenant())
+        demo.registrar_accion("CENTRO DE COSTO", result.get("msg") or action)
+    return result
 
 
 def _post_renombrar_familia(demo, conn) -> dict:
@@ -1182,6 +1245,9 @@ def _post_reseed(demo, conn) -> dict:
         "INSERT OR REPLACE INTO schema_meta (clave, valor) VALUES (?, '1')",
         (DEMO_SEED_VERSION,),
     )
+    from demo_web.services.centros_demo import borrar_catalogo
+
+    borrar_catalogo(conn)
     conn.commit()
     demo.registrar_accion("DEMO RESEED", DEMO_SEED_VERSION)
     return {"ok": True, "msg": "Datos ficticios re-sembrados."}
@@ -1234,6 +1300,8 @@ def view(user_email: str, user_rol: str):
                 result = _post_editar_encargado(demo, conn)
             elif action == "guardar_metas":
                 result = _post_guardar_metas(demo, conn)
+            elif action in ("crear_cc", "renombrar_cc", "eliminar_cc"):
+                result = _post_centro_costo(demo, conn, action)
             elif action == "guardar_ingresos_flujo":
                 result = _post_guardar_ingresos_flujo(demo, conn)
             elif action == "reseed":
