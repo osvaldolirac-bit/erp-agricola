@@ -411,7 +411,7 @@ def create_app(config_class=Config) -> Flask:
         )
 
         slug = (session.get("tenant_slug") or "").strip().lower()
-        if slug != "demo":
+        if slug != "demo" and not slug.startswith("prueba-"):
             flash("Esta vista aplica al tenant DEMO Agrícola.", "info")
             return redirect(url_for("modules.dashboard"))
         suma = suma_modulos()

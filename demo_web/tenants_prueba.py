@@ -216,6 +216,7 @@ def crear_tenant_prueba(
             if creado_ahora and os.path.isfile(db_path):
                 os.remove(db_path)
             return False, msg, "", ""
+        asegurar_usuarios_consola(db_path, origen)
         registro[slug] = {
             "email": email_n,
             "nombre": (nombre or "").strip() or "Prueba Agrícola",
@@ -233,6 +234,65 @@ def crear_tenant_prueba(
             except Exception:
                 pass
         return False, "No se pudo crear el acceso. Intenta de nuevo.", "", ""
+
+
+def _emails_consola() -> list[str]:
+    master_db = (os.environ.get("ERP_MASTER_DB") or "/root/erp_master.db").strip()
+    if not master_db or not os.path.isfile(master_db):
+        return []
+    conn = sqlite3.connect(f"file:{master_db}?mode=ro", uri=True)
+    try:
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(master_usuarios)")}
+        if "email" not in cols:
+            return []
+        activo = "AND COALESCE(activo, 1)=1" if "activo" in cols else ""
+        rows = conn.execute(
+            f"SELECT email FROM master_usuarios WHERE email IS NOT NULL {activo}"
+        ).fetchall()
+        return [str(r[0]).strip().lower() for r in rows if str(r[0] or "").strip()]
+    except Exception:
+        return []
+    finally:
+        conn.close()
+
+
+def asegurar_usuarios_consola(db_path: str, demo_db: str) -> None:
+    """Deja en el tenant de prueba las cuentas de consola que ya existen en el DEMO.
+
+    Copia solo esas filas. No escribe el DEMO ni las bases operativas.
+    """
+    emails = _emails_consola()
+    if not emails or not db_path or not os.path.isfile(db_path):
+        return
+    if not demo_db or not os.path.isfile(demo_db):
+        return
+    src = sqlite3.connect(f"file:{demo_db}?mode=ro", uri=True)
+    dst = sqlite3.connect(db_path)
+    try:
+        for email in emails:
+            existe = dst.execute(
+                "SELECT 1 FROM usuarios WHERE lower(email)=lower(?)",
+                (email,),
+            ).fetchone()
+            if existe:
+                continue
+            row = src.execute(
+                "SELECT email, password, rol FROM usuarios WHERE lower(email)=lower(?)",
+                (email,),
+            ).fetchone()
+            if not row:
+                continue
+            dst.execute(
+                """
+                INSERT INTO usuarios (email, password, rol, fecha_expira, modulos)
+                VALUES (?, ?, ?, NULL, '')
+                """,
+                (row[0], row[1], row[2] or "super_admin"),
+            )
+        dst.commit()
+    finally:
+        src.close()
+        dst.close()
 
 
 def eliminar_tenant_prueba(email: str) -> None:

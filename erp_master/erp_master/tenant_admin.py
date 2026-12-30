@@ -340,6 +340,8 @@ def get_plataforma_demo(db_path: str) -> dict[str, Any]:
 
 def reseed_demo(db_path: str) -> tuple[bool, str]:
     """Re-siembra datos ficticios del DEMO (no borra usuarios)."""
+    if "/pruebas/" in os.path.abspath(db_path or ""):
+        return False, "El re-seed no aplica a un tenant de prueba."
     try:
         _ensure_demo_web_path()
         from demo_seed import DEMO_SEED_VERSION, sembrar_datos_demo, vaciar_datos_demo

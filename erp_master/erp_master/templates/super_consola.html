@@ -374,6 +374,7 @@
         </div>
       </section>
       <section class="admin-block">
+        {% if not (tenant.slug or '').startswith('prueba-') %}
         <h3>Re-sembrar datos ficticios</h3>
         <p class="help">Borra movimientos operativos y vuelve a cargar datos ficticios. <strong>No elimina usuarios.</strong></p>
         <form method="post" class="form-grid" onsubmit="return confirm('¿Re-sembrar todos los datos operativos del DEMO?');">
@@ -387,6 +388,7 @@
             <button class="btn btn-primary" type="submit">Ejecutar re-seed</button>
           </div>
         </form>
+        {% endif %}
       </section>
       <section class="admin-block">
         <h3>Bitácora del ERP (DEMO)</h3>
