@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+
 import pandas as pd
 from flask import flash, render_template, request, session, url_for
 
@@ -63,64 +65,192 @@ def _es_documento_interno(nro_documento: str | None) -> bool:
     return doc.startswith("INT-") or doc.startswith("INT/")
 
 
+def _columnas_facturas(conn) -> set[str]:
+    return {r[1] for r in conn.execute("PRAGMA table_info(facturas)").fetchall()}
+
+
+def _sql_solo_factura_33(conn) -> str:
+    if "tipo_documento" not in _columnas_facturas(conn):
+        return ""
+    return (
+        " AND UPPER(TRIM(COALESCE(tipo_documento, '33'))) IN ("
+        "'33', 'FACTURA', 'FACTURA (33)', 'FACTURA ELECTRONICA', 'FACTURA ELECTRÓNICA')"
+    )
+
+
+def _lleva_correlativo(tipo_documento, nro_documento) -> bool:
+    """Solo la factura 33 lleva correlativo en el historial."""
+    if _es_documento_interno(nro_documento):
+        return False
+    codigo = str(tipo_documento or "33").strip().upper()
+    return codigo in {"", "33", "FACTURA", "FACTURA (33)", "FACTURA ELECTRONICA", "FACTURA ELECTRÓNICA"}
+
+
+_RE_CORRELATIVO_MENSUAL = re.compile(r"^(\d+)/(\d+)(?:/(\d{2,4}))?$")
+
+
+def _ym_fecha_corr(fecha) -> tuple[int, int]:
+    texto = str(fecha or "")[:10]
+    if len(texto) >= 7 and texto[4] == "-" and texto[:4].isdigit() and texto[5:7].isdigit():
+        return int(texto[:4]), int(texto[5:7])
+    hoy = hoy_demo(get_demo_module())
+    return hoy.year, hoy.month
+
+
+def _numero_correlativo_mensual(folio: str, mes: int) -> int | None:
+    s = str(folio or "").strip()
+    if not s:
+        return None
+    m = _RE_CORRELATIVO_MENSUAL.match(s)
+    if m:
+        n, mo = int(m.group(1)), int(m.group(2))
+        if mo != mes:
+            return None
+        return n
+    if s.isdigit():
+        return int(s)
+    return None
+
+
+def _mes_correlativo(folio: str, fecha_compra=None) -> int | None:
+    s = str(folio or "").strip()
+    if not s:
+        return None
+    m = _RE_CORRELATIVO_MENSUAL.match(s)
+    if m:
+        mo = int(m.group(2))
+        return mo if 1 <= mo <= 12 else None
+    if s.isdigit():
+        return _ym_fecha_corr(fecha_compra)[1]
+    return None
+
+
+def _formato_correlativo_mensual(numero: int, mes: int) -> str:
+    return f"{int(numero)}/{int(mes)}"
+
+
+def _normalizar_correlativo_mensual(raw: str, fecha_compra) -> tuple[str | None, str | None]:
+    """Deja el correlativo como n/m. El mes puede ser distinto al de la factura."""
+    s = (raw or "").strip()
+    if not s:
+        return None, "Ingrese el correlativo."
+    year, month = _ym_fecha_corr(fecha_compra)
+    m = _RE_CORRELATIVO_MENSUAL.match(s)
+    if m:
+        n, mo = int(m.group(1)), int(m.group(2))
+        if mo < 1 or mo > 12:
+            return None, "El mes del correlativo debe estar entre 1 y 12."
+        if m.group(3):
+            y_raw = int(m.group(3))
+            y = y_raw if y_raw > 99 else 2000 + y_raw
+            if y != year:
+                return None, f"El año del correlativo debe coincidir con la fecha de compra ({year})."
+        if n <= 0:
+            return None, "El correlativo debe ser mayor a cero."
+        return _formato_correlativo_mensual(n, mo), None
+    if s.isdigit():
+        n = int(s)
+        if n <= 0:
+            return None, "El correlativo debe ser mayor a cero."
+        return _formato_correlativo_mensual(n, month), None
+    return None, "Formato inválido. Use el número y, si el archivo es de otro mes, el mes. Por ejemplo 9 o 9/12."
+
+
 def _ensure_folio_interno_col(conn) -> None:
     from erp_solo_lectura import conn_en_solo_lectura
 
-    cols = {r[1] for r in conn.execute("PRAGMA table_info(facturas)").fetchall()}
+    cols = _columnas_facturas(conn)
     if "folio_interno" not in cols:
         if conn_en_solo_lectura(conn):
             return
         conn.execute("ALTER TABLE facturas ADD COLUMN folio_interno TEXT DEFAULT ''")
         conn.commit()
-    # El correlativo solo aplica a facturas reales: limpiar en documentos INT-…
+        cols.add("folio_interno")
+    # El correlativo solo aplica a factura 33.
     if not conn_en_solo_lectura(conn):
+        extra = ""
+        if "tipo_documento" in cols:
+            extra = (
+                " OR UPPER(TRIM(COALESCE(tipo_documento, '33'))) NOT IN ("
+                "'33', 'FACTURA', 'FACTURA (33)', 'FACTURA ELECTRONICA', 'FACTURA ELECTRÓNICA')"
+            )
         conn.execute(
-            """
+            f"""
             UPDATE facturas
             SET folio_interno=''
             WHERE TRIM(COALESCE(folio_interno, '')) != ''
               AND (
                 UPPER(TRIM(nro_documento)) LIKE 'INT-%'
                 OR UPPER(TRIM(nro_documento)) LIKE 'INT/%'
+                {extra}
               )
             """
         )
         conn.commit()
 
 
-def _siguiente_correlativo_interno(conn, razon_social: str | None = None) -> str:
-    """Siguiente correlativo por razón social (solo facturas reales, no INT-)."""
-    sql = """
-        SELECT MAX(CAST(folio_interno AS INTEGER))
+def _siguiente_correlativo_interno(
+    conn, razon_social: str | None = None, fecha_compra=None,
+) -> str:
+    """Siguiente correlativo n/m. Cuenta facturas 33 archivadas en ese mes."""
+    year, month = _ym_fecha_corr(fecha_compra)
+    sql = f"""
+        SELECT folio_interno, fecha_compra
         FROM facturas
         WHERE TRIM(COALESCE(folio_interno, '')) != ''
-          AND folio_interno GLOB '[0-9]*'
+          AND CAST(strftime('%Y', fecha_compra) AS INTEGER) = ?
           AND nro_documento NOT LIKE '%_P'
           AND UPPER(TRIM(nro_documento)) NOT LIKE 'INT-%'
           AND UPPER(TRIM(nro_documento)) NOT LIKE 'INT/%'
+          {_sql_solo_factura_33(conn)}
     """
-    params: list = []
+    params: list = [year]
     if razon_social:
         sql += " AND TRIM(COALESCE(razon_social, '')) = ?"
         params.append(str(razon_social).strip())
-    row = conn.execute(sql, params).fetchone()
-    return str(int(row[0] or 0) + 1)
+    max_n = 0
+    for folio, fecha in conn.execute(sql, params).fetchall():
+        if _mes_correlativo(str(folio or ""), fecha) != month:
+            continue
+        n = _numero_correlativo_mensual(str(folio or ""), month)
+        if n is not None:
+            max_n = max(max_n, n)
+    return _formato_correlativo_mensual(max_n + 1, month)
 
 
-def _correlativo_duplicado(conn, folio: str, razon_social: str, exclude_id: int = 0):
-    """True si el correlativo ya existe en la misma razón social (puede repetirse entre razones)."""
-    return conn.execute(
-        """
-        SELECT id FROM facturas
-        WHERE TRIM(COALESCE(folio_interno,''))=?
-          AND TRIM(COALESCE(razon_social,''))=?
+def _correlativo_duplicado(
+    conn, folio: str, razon_social: str, exclude_id: int = 0, fecha_compra=None,
+):
+    """True si esa razón social ya tiene el mismo número en el mes del correlativo."""
+    year, _month_factura = _ym_fecha_corr(fecha_compra)
+    norm, _err = _normalizar_correlativo_mensual(folio, fecha_compra)
+    if not norm:
+        return None
+    month = _mes_correlativo(norm, fecha_compra)
+    n_bus = _numero_correlativo_mensual(norm, month or 0)
+    if month is None or n_bus is None:
+        return None
+    rows = conn.execute(
+        f"""
+        SELECT id, folio_interno, fecha_compra FROM facturas
+        WHERE TRIM(COALESCE(razon_social,''))=?
           AND id!=?
+          AND CAST(strftime('%Y', fecha_compra) AS INTEGER) = ?
+          AND TRIM(COALESCE(folio_interno, '')) != ''
           AND nro_documento NOT LIKE '%_P'
           AND UPPER(TRIM(nro_documento)) NOT LIKE 'INT-%'
           AND UPPER(TRIM(nro_documento)) NOT LIKE 'INT/%'
+          {_sql_solo_factura_33(conn)}
         """,
-        (folio, (razon_social or "").strip(), exclude_id),
-    ).fetchone()
+        ((razon_social or "").strip(), exclude_id, year),
+    ).fetchall()
+    for fid, folio_ex, fecha_ex in rows:
+        if _mes_correlativo(str(folio_ex or ""), fecha_ex) != month:
+            continue
+        n_ex = _numero_correlativo_mensual(str(folio_ex or ""), month)
+        if n_ex is not None and n_ex == n_bus:
+            return (fid,)
+    return None
 
 
 def _proveedores_options(conn) -> list[dict]:
@@ -144,12 +274,17 @@ def _historial(demo, conn) -> dict:
     ff = parse_date(request.args.get("hasta"), max(hoy, fmax_db))
     q = (request.args.get("q") or "").strip()
 
+    tipo_sql = (
+        "COALESCE(tipo_documento, '33') AS tipo_documento"
+        if "tipo_documento" in _columnas_facturas(conn)
+        else "'33' AS tipo_documento"
+    )
     sql = f"""
         SELECT id, nro_documento, COALESCE(folio_interno, '') AS folio_interno, proveedor,
                IFNULL(razon_social, 'ERP Demo Agrícola') AS razon_social,
                fecha_compra, fecha_vencimiento, {SQL_ETIQUETA_TIPO} AS tipo,
                COALESCE(NULLIF(TRIM(tipo_gasto), ''), ?) AS tipo_gasto_cc,
-               concepto, monto_total
+               concepto, monto_total, {tipo_sql}
         FROM facturas
         WHERE monto_total > 0 AND nro_documento NOT LIKE '%_P'
           AND fecha_compra BETWEEN ? AND ?
@@ -170,18 +305,23 @@ def _historial(demo, conn) -> dict:
     for _, r in df.iterrows():
         nro = str(r["nro_documento"] or "").strip()
         es_interno = _es_documento_interno(nro)
-        folio = "" if es_interno else (r["folio_interno"] or "").strip()
+        tipo_doc = str(r.get("tipo_documento") or "33")
+        lleva_corr = _lleva_correlativo(tipo_doc, nro)
+        folio = (r["folio_interno"] or "").strip() if lleva_corr else ""
         razon = str(r["razon_social"] or "").strip()
-        if razon not in siguientes_por_razon:
-            siguientes_por_razon[razon] = _siguiente_correlativo_interno(conn, razon)
+        clave = (razon, str(r["fecha_compra"])[:7])
+        if clave not in siguientes_por_razon:
+            siguientes_por_razon[clave] = _siguiente_correlativo_interno(
+                conn, razon, r["fecha_compra"]
+            )
         rows.append(
             {
                 "id": int(r["id"]),
                 "nro_documento": nro,
                 "folio_interno": folio,
                 "es_doc_interno": es_interno,
-                "puede_correlativo": (not es_interno),
-                "siguiente_correlativo": siguientes_por_razon.get(razon, ""),
+                "puede_correlativo": lleva_corr,
+                "siguiente_correlativo": siguientes_por_razon.get(clave, ""),
                 "proveedor": r["proveedor"],
                 "razon_social": r["razon_social"],
                 "fecha_compra": str(r["fecha_compra"])[:10],
@@ -196,6 +336,11 @@ def _historial(demo, conn) -> dict:
         )
     pdf_url = None
     if not df.empty:
+        df = df.copy()
+        df["folio_interno"] = [
+            f if _lleva_correlativo(t, n) else ""
+            for t, n, f in zip(df["tipo_documento"], df["nro_documento"], df["folio_interno"])
+        ]
         df_pdf = df.rename(
             columns={
                 "folio_interno": "CORRELATIVO",
@@ -267,7 +412,7 @@ def _historial(demo, conn) -> dict:
     puede_folio = not bool(demo.es_solo_lectura())
     if puede_folio and factura_edit:
         siguiente_corr = factura_edit.get("siguiente_correlativo") or _siguiente_correlativo_interno(
-            conn, factura_edit.get("razon_social")
+            conn, factura_edit.get("razon_social"), factura_edit.get("fecha_compra")
         )
     elif puede_folio:
         siguiente_corr = _siguiente_correlativo_interno(conn)
@@ -669,9 +814,15 @@ def _post_asignar_folio_interno(demo, conn) -> dict:
         fid = int(request.form.get("factura_id") or 0)
     except ValueError:
         fid = 0
+    tipo_sql = (
+        "COALESCE(tipo_documento, '33')"
+        if "tipo_documento" in _columnas_facturas(conn)
+        else "'33'"
+    )
     fila = conn.execute(
         "SELECT id, nro_documento, COALESCE(folio_interno, ''), "
-        "TRIM(COALESCE(razon_social, '')) "
+        "TRIM(COALESCE(razon_social, '')), fecha_compra, "
+        f"{tipo_sql} "
         "FROM facturas WHERE id=? AND nro_documento NOT LIKE '%_P'",
         (fid,),
     ).fetchone()
@@ -679,22 +830,27 @@ def _post_asignar_folio_interno(demo, conn) -> dict:
         return {"ok": False, "msg": "Documento no encontrado."}
 
     doc = str(fila[1] or "").strip()
-    if _es_documento_interno(doc):
+    if not _lleva_correlativo(fila[5], doc):
         return {
             "ok": False,
-            "msg": "El correlativo solo aplica a documentos con N° de factura real (no internos INT-…).",
+            "msg": "El correlativo solo aplica a facturas (33). Boletas y otros documentos no llevan correlativo.",
         }
     folio_old = str(fila[2] or "").strip()
     razon = str(fila[3] or "").strip()
-    folio_new = (request.form.get("folio_interno") or "").strip()
-    if not folio_new:
-        return {"ok": False, "msg": "Ingrese el correlativo."}
+    fecha = str(fila[4] or "")[:10]
+    folio_new, err_folio = _normalizar_correlativo_mensual(
+        request.form.get("folio_interno") or "", fecha
+    )
+    if err_folio:
+        return {"ok": False, "msg": err_folio}
 
-    # Unicidad por razón social: el mismo número puede repetirse entre razones (mismo mes u otro).
-    if _correlativo_duplicado(conn, folio_new, razon, fid):
+    if _correlativo_duplicado(conn, folio_new, razon, fid, fecha):
         return {
             "ok": False,
-            "msg": f"El correlativo {folio_new} ya está usado en otra factura de esta razón social.",
+            "msg": (
+                f"El correlativo {folio_new} ya está usado en otra factura "
+                f"de {razon or 'esta razón social'} en el mes del correlativo."
+            ),
         }
 
     conn.execute("UPDATE facturas SET folio_interno=? WHERE id=?", (folio_new, fid))
@@ -757,15 +913,30 @@ def _post_corregir_factura(demo, conn) -> dict:
         tg_guardar = "Contratistas"
 
     _ensure_folio_interno_col(conn)
-    folio_new = (request.form.get("folio_interno") or "").strip()
-    # Correlativo solo si el N° documento es factura real; unicidad por razón social.
-    if _es_documento_interno(doc_new):
+    tipo_actual = "33"
+    if "tipo_documento" in _columnas_facturas(conn):
+        tipo_row = conn.execute(
+            "SELECT COALESCE(tipo_documento, '33') FROM facturas WHERE id=?",
+            (fid,),
+        ).fetchone()
+        tipo_actual = str(tipo_row[0] if tipo_row else "33")
+    folio_raw = (request.form.get("folio_interno") or "").strip()
+    if not _lleva_correlativo(tipo_actual, doc_new):
         folio_new = ""
-    elif folio_new and _correlativo_duplicado(conn, folio_new, nrazon, fid):
-        return {
-            "ok": False,
-            "msg": f"El correlativo {folio_new} ya está usado en otra factura de esta razón social.",
-        }
+    elif folio_raw:
+        folio_new, err_folio = _normalizar_correlativo_mensual(folio_raw, nfe)
+        if err_folio:
+            return {"ok": False, "msg": err_folio}
+        if _correlativo_duplicado(conn, folio_new, nrazon, fid, nfe):
+            return {
+                "ok": False,
+                "msg": (
+                    f"El correlativo {folio_new} ya está usado en otra factura "
+                    f"de {nrazon or 'esta razón social'} en el mes del correlativo."
+                ),
+            }
+    else:
+        folio_new = ""
     conn.execute(
         "UPDATE facturas SET nro_documento=?, folio_interno=?, proveedor=?, fecha_compra=?, fecha_vencimiento=?, "
         "monto_total=?, concepto=?, razon_social=?, tipo_gasto=? WHERE id=?",

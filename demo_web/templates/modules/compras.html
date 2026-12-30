@@ -54,8 +54,8 @@
           {% for row in historial_rows %}
           <tr>
             <td class="text-nowrap align-middle">
-              {% if row.es_doc_interno %}
-                <span class="text-muted" title="Sin factura real (documento interno): no lleva correlativo">—</span>
+              {% if not row.puede_correlativo %}
+                <span class="text-muted" title="Solo la factura (33) lleva correlativo">—</span>
               {% elif row.folio_interno %}
                 <strong>{{ row.folio_interno }}</strong>
               {% elif puede_folio and row.puede_correlativo %}
@@ -67,9 +67,9 @@
                 <input type="hidden" name="desde" value="{{ filtro_desde }}">
                 <input type="hidden" name="hasta" value="{{ filtro_hasta }}">
                 <input type="text" name="folio_interno" class="form-control form-control-sm corr-input"
-                       inputmode="numeric" autocomplete="off" required
+                       inputmode="text" autocomplete="off" required
                        placeholder="{{ row.siguiente_correlativo or siguiente_correlativo or '' }}"
-                       title="Correlativo por razón social (puede repetirse entre razones)"
+                       title="Número del mes de archivo. Puede ser distinto al mes de la factura, por ejemplo 9/12 si una factura de noviembre se archiva en diciembre."
                        aria-label="Correlativo (por razón social)">
                 <button type="submit" class="btn-act abono" title="Ingresar correlativo (factura real)" aria-label="Ingresar">
                   <i class="bi bi-check-lg" aria-hidden="true"></i>
@@ -144,17 +144,17 @@
       </div>
       <div class="col-md-2">
         <label class="form-label small">Correlativo</label>
-        {% if factura_edit.es_doc_interno %}
+        {% if not factura_edit.puede_correlativo %}
         <input type="text" class="form-control form-control-sm" value="" disabled
-               title="Solo documentos con N° de factura real">
+               title="Solo la factura (33) lleva correlativo">
         <input type="hidden" name="folio_interno" value="">
-        <div class="form-text small">No aplica a docs internos (INT-…)</div>
+        <div class="form-text small">Solo la factura (33) lleva correlativo.</div>
         {% else %}
         <input type="text" name="folio_interno" class="form-control form-control-sm"
                value="{{ factura_edit.folio_interno }}" autocomplete="off"
                placeholder="{{ factura_edit.siguiente_correlativo or siguiente_correlativo or '' }}"
-               title="Correlativo por razón social (puede repetirse entre razones)">
-        <div class="form-text small">Por razón social; puede repetirse en otras razones.</div>
+               title="Número del mes de archivo. Puede ser distinto al mes de la factura.">
+        <div class="form-text small">Por razón social. El mes puede ser el de archivo, por ejemplo 9/12 si la factura es de noviembre y llegó en diciembre.</div>
         {% endif %}
       </div>
       <div class="col-md-2">
