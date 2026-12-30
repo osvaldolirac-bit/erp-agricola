@@ -69,21 +69,34 @@ def _columnas_facturas(conn) -> set[str]:
     return {r[1] for r in conn.execute("PRAGMA table_info(facturas)").fetchall()}
 
 
+_TIPOS_CON_CORRELATIVO = {
+    "",
+    "33",
+    "FACTURA",
+    "FACTURA (33)",
+    "FACTURA ELECTRONICA",
+    "FACTURA ELECTRÓNICA",
+    "56",
+    "ND",
+    "ND (56)",
+    "NOTA DE DEBITO",
+    "NOTA DE DÉBITO",
+}
+
+
 def _sql_solo_factura_33(conn) -> str:
     if "tipo_documento" not in _columnas_facturas(conn):
         return ""
-    return (
-        " AND UPPER(TRIM(COALESCE(tipo_documento, '33'))) IN ("
-        "'33', 'FACTURA', 'FACTURA (33)', 'FACTURA ELECTRONICA', 'FACTURA ELECTRÓNICA')"
-    )
+    tipos = ", ".join(f"'{t}'" for t in sorted(_TIPOS_CON_CORRELATIVO) if t)
+    return f" AND UPPER(TRIM(COALESCE(tipo_documento, '33'))) IN ({tipos})"
 
 
 def _lleva_correlativo(tipo_documento, nro_documento) -> bool:
-    """Solo la factura 33 lleva correlativo en el historial."""
+    """La factura 33 y la ND 56 llevan correlativo. La ND es parte de una factura."""
     if _es_documento_interno(nro_documento):
         return False
     codigo = str(tipo_documento or "33").strip().upper()
-    return codigo in {"", "33", "FACTURA", "FACTURA (33)", "FACTURA ELECTRONICA", "FACTURA ELECTRÓNICA"}
+    return codigo in _TIPOS_CON_CORRELATIVO
 
 
 _RE_CORRELATIVO_MENSUAL = re.compile(r"^(\d+)/(\d+)(?:/(\d{2,4}))?$")
@@ -166,13 +179,14 @@ def _ensure_folio_interno_col(conn) -> None:
         conn.execute("ALTER TABLE facturas ADD COLUMN folio_interno TEXT DEFAULT ''")
         conn.commit()
         cols.add("folio_interno")
-    # El correlativo solo aplica a factura 33.
+    # El correlativo aplica a factura 33 y a ND 56.
     if not conn_en_solo_lectura(conn):
         extra = ""
         if "tipo_documento" in cols:
             extra = (
                 " OR UPPER(TRIM(COALESCE(tipo_documento, '33'))) NOT IN ("
-                "'33', 'FACTURA', 'FACTURA (33)', 'FACTURA ELECTRONICA', 'FACTURA ELECTRÓNICA')"
+                + ", ".join(f"'{t}'" for t in sorted(_TIPOS_CON_CORRELATIVO) if t)
+                + ")"
             )
         conn.execute(
             f"""
@@ -833,7 +847,7 @@ def _post_asignar_folio_interno(demo, conn) -> dict:
     if not _lleva_correlativo(fila[5], doc):
         return {
             "ok": False,
-            "msg": "El correlativo solo aplica a facturas (33). Boletas y otros documentos no llevan correlativo.",
+            "msg": "El correlativo aplica a facturas (33) y notas de débito (56). Boletas y otros documentos no llevan correlativo.",
         }
     folio_old = str(fila[2] or "").strip()
     razon = str(fila[3] or "").strip()

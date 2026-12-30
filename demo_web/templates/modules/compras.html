@@ -55,7 +55,7 @@
           <tr>
             <td class="text-nowrap align-middle">
               {% if not row.puede_correlativo %}
-                <span class="text-muted" title="Solo la factura (33) lleva correlativo">—</span>
+                <span class="text-muted" title="La factura (33) y la ND (56) llevan correlativo">—</span>
               {% elif row.folio_interno %}
                 <strong>{{ row.folio_interno }}</strong>
               {% elif puede_folio and row.puede_correlativo %}
@@ -146,9 +146,9 @@
         <label class="form-label small">Correlativo</label>
         {% if not factura_edit.puede_correlativo %}
         <input type="text" class="form-control form-control-sm" value="" disabled
-               title="Solo la factura (33) lleva correlativo">
+               title="La factura (33) y la ND (56) llevan correlativo">
         <input type="hidden" name="folio_interno" value="">
-        <div class="form-text small">Solo la factura (33) lleva correlativo.</div>
+        <div class="form-text small">La factura (33) y la ND (56) llevan correlativo.</div>
         {% else %}
         <input type="text" name="folio_interno" class="form-control form-control-sm"
                value="{{ factura_edit.folio_interno }}" autocomplete="off"
