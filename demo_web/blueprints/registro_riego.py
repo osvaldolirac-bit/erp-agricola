@@ -12,6 +12,8 @@ from flask import (
 
 from demo_web.auth.decorators import login_required
 from demo_web.services.demo_loader import get_demo_module
+from demo_web.services.erp_loader import bind_tenant_context
+from demo_web.services.public_link_tenant import slug_link_publico, tenant_slug_from_query
 from demo_web.services.registro_riego import (
     aplicar_cookie_operador,
     config_riego_cc_para_formulario,
@@ -37,6 +39,7 @@ def _token_request() -> str | None:
 
 @bp.route("/registro-riego", methods=["GET", "POST"])
 def formulario():
+    bind_tenant_context(slug_link_publico(tenant_slug_from_query()))
     if not habilitado():
         abort(404)
     tok = _token_request()
