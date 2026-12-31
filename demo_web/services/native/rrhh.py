@@ -469,6 +469,20 @@ def _remuneraciones(demo, conn) -> dict:
     }
 
 
+def _liquido_columna_remuneraciones(conn, tid: int, mes, anio: int) -> float:
+    """Monto de la columna Líquido en Remuneraciones, para ese trabajador y mes."""
+    row = conn.execute(
+        """SELECT CASE WHEN r.trabajador_id IS NOT NULL THEN COALESCE(r.liquido_ganado, 0)
+                       ELSE COALESCE(f.sueldo_pactado, 0) END
+           FROM personal p
+           LEFT JOIN remuneraciones_fichas f ON p.id = f.trabajador_id
+           LEFT JOIN remuneracion_mes r ON r.trabajador_id = p.id AND r.mes = ? AND r.anio = ?
+           WHERE p.id = ?""",
+        (mes, int(anio), int(tid)),
+    ).fetchone()
+    return float(row[0] or 0) if row else 0.0
+
+
 def _liquidacion(demo, conn) -> dict:
     h = demo.hora_chile()
     df_act = pd.read_sql_query("SELECT id, nombre FROM personal WHERE estado='Activo'", conn)
@@ -490,6 +504,7 @@ def _liquidacion(demo, conn) -> dict:
         if row:
             existente = {"liquido": float(row[0] or 0), "leyes": float(row[1] or 0)}
 
+    liquido_col = _liquido_columna_remuneraciones(conn, tid, mes, anio) if tid else 0.0
     return {
         "meses": MESES,
         "liq_trabajadores": trabajadores,
@@ -498,6 +513,8 @@ def _liquidacion(demo, conn) -> dict:
         "liq_anio": anio,
         "liq_existente": existente,
         "sin_trabajadores": not trabajadores,
+        "liq_liquido_sugerido": int(round(liquido_col)),
+        "liq_liquido_fmt": demo.f_peso(liquido_col),
     }
 
 
