@@ -538,7 +538,8 @@
   <div class="alert alert-warning">Registre trabajadores activos en Personal.</div>
   {% else %}
   <div class="panel-card">
-    <p class="small text-muted">Registro del pago real (líquido + leyes sociales). Independiente de la provisión en Remuneraciones.</p>
+    <p class="small text-muted">El líquido pagado lee la columna Líquido de Remuneraciones, del mismo trabajador y mes.</p>
+    <p class="small fw-semibold mb-1">Líquido de Remuneraciones: {{ liq_liquido_fmt }}</p>
     {% if liq_existente %}<div class="alert alert-warning small">Ya existe liquidación para este trabajador/mes. Guardar actualizará el registro.</div>{% endif %}
     <form method="get" class="row g-2 mb-3" id="liqFilter">
       <input type="hidden" name="sec" value="liquidacion">
@@ -558,7 +559,7 @@
       <input type="hidden" name="mes" value="{{ liq_mes }}">
       <input type="hidden" name="anio" value="{{ liq_anio }}">
       <div class="col-md-4 d-flex align-items-end"><div class="form-check mb-2"><input class="form-check-input" type="checkbox" name="licencia" value="1" id="liqLic"><label class="form-check-label" for="liqLic">Licencia médica (montos en cero)</label></div></div>
-      <div class="col-md-3"><label class="form-label">Líquido pagado ($)</label><input type="number" name="liquido" class="form-control form-control-sm" value="{{ liq_existente.liquido|int if liq_existente else 0 }}" min="0" step="1"></div>
+      <div class="col-md-3"><label class="form-label">Líquido pagado ($)</label><input type="number" name="liquido" class="form-control form-control-sm" value="{{ liq_liquido_sugerido }}" min="0" step="1"></div>
       <div class="col-md-3"><label class="form-label">Leyes sociales ($)</label><input type="number" name="leyes" class="form-control form-control-sm" value="{{ liq_existente.leyes|int if liq_existente else 0 }}" min="0" step="1"></div>
       <div class="col-md-3 d-flex align-items-end"><button type="submit" class="btn btn-primary btn-sm">Registrar liquidación</button></div>
     </form>
