@@ -1081,6 +1081,12 @@ def url_publica(token: str | None = None, op: str | None = None) -> str:
     op_id = (op or "").strip()
     if op_id:
         url += f"&op={quote(op_id, safe='')}"
+    try:
+        from demo_web.services.public_link_tenant import agregar_tenant_url
+
+        url = agregar_tenant_url(url)
+    except Exception:
+        pass
     return url
 
 

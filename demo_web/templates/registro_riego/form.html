@@ -43,6 +43,7 @@
     {% elif not ok %}
     <form method="post" class="salida-petroleo-form" autocomplete="off" id="formRiego">
       <input type="hidden" name="t" value="{{ token }}">
+      <input type="hidden" name="tenant" value="{{ request.args.get('tenant') or request.form.get('tenant') or 'concepcion' }}">
       <div class="salida-petroleo-honeypot" aria-hidden="true">
         <input type="text" name="{{ honeypot_field }}" tabindex="-1" autocomplete="off">
       </div>

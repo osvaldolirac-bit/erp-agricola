@@ -58,6 +58,7 @@
     {% elif not ok %}
     <form method="post" class="salida-petroleo-form" autocomplete="off" id="formSalidaPetroleo">
       <input type="hidden" name="t" value="{{ token }}">
+      <input type="hidden" name="tenant" value="{{ request.args.get('tenant') or request.form.get('tenant') or 'concepcion' }}">
       <input type="hidden" name="responsable" id="responsableFijo" value="{{ operador.id }}">
       <div class="salida-petroleo-honeypot" aria-hidden="true">
         {# Nombre no autofillable: el viejo "website" en Safari daba falso "Registrado" sin guardar #}
